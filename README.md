@@ -19,6 +19,7 @@ Ce dossier est `4 - Spécifications et code/1 - DEV/` du projet (copie publique 
 | `simulateur_erp.py` | Imite l'ERP en local, pour tester hors du VLAN de l'ENSIBS | — |
 | `schema_bdd.py` | Affiche le schéma de la base `UE_ENS_DCJC` (lecture seule) | — |
 | `hypotheses.py` | Toutes les valeurs que le sujet ne fixe pas, avec leur question ouverte (A1–E18) ; lecture des données confidentielles (Annexe 2) | — |
+| `carburants.py` | Lit les prix des carburants sur l'API du sujet et écrit `../donnees/prix_carburants.json` ; appelé toutes les 24 min par le moteur en direct (fil à part), ou à la main (`--boucle`) | R-PRIX-01 |
 | `referentiels.py` | Tables de la base (copie JSON par `--export`) ou référentiel d'exemple (`--exemple`) ; durées, attente au port, capacités | R-VAL-01, R-DEL-01, R-CAP-01, R-FLO-01 |
 | `regles.py` | Contraintes dures : périmètre, validité, SPEC, frigo, plancher, carence du cabotage ; taux de remplissage par surface | R-PER-01/02, R-VAL-01/02, R-SPEC-01/02, R-FRA-01/02, R-CAP-01, R-CAB-01, R-KPI-TR |
 | `flotte.py` | Fiches camion → flotte NORTH (position, disponibilité, conduite, carence de cabotage) ; état gardé d'un lancement à l'autre | R-FLO-01, R-ROB-07, R-CAB-01 |
@@ -27,7 +28,7 @@ Ce dossier est `4 - Spécifications et code/1 - DEV/` du projet (copie publique 
 | `tracabilite.py` | Journal CSV des événements (jamais d'exception : lignes gardées et réécrites si le fichier est en panne) ; calcul de TA et TR (surface au sol) | R-KPI-TA, R-KPI-TR, R-ROB-08 |
 | `archivage.py` | Écrit l'état du moteur dans `LOG_NORTH_CAMION`, `LOG_NORTH_TRAJET`, `LOG_NORTH_ARCHIVAGE_COMMANDE` (`../3 - Documentation/tables-nord.sql`) ; `--etat` pour compter les lignes, `--reinitialiser` pour les vider (moteur arrêté, sauvegarde JSON avant) | R-SPEC-02, R-DEL-01, R-GAM, R-KPI-TR |
 | `tracabilite_controle.py` | Remplit les tables du Contrôle `TRACABILITE_COMMANDE` et `TRACABILITE_TRAJET` pour nos commandes (code de refus D-JUSTIF dans `JUSTIF_REFUS`) ; `--verifier` (schéma) et `--etat` (nos lignes), en lecture seule | R-CTL-01, D-JUSTIF, R-ROB-02 |
-| `moteur.py` | Boucle principale, en rejeu (horloge simulée) ou en direct ; enchaîne D-ACC puis D-DEPART, chaque demande et chaque tournée protégée | R-ROB-01/02/03/07/08 |
+| `moteur.py` | Boucle principale, en rejeu (horloge simulée) ou en direct ; enchaîne D-ACC puis D-DEPART, chaque demande et chaque tournée protégée ; relit fiches camion et prix toutes les 30 min (R-FLO-02, R-PRIX-01) | R-ROB-01/02/03/07/08 |
 | `audit.py` | Recalcule les indicateurs d'audit depuis le journal et les demandes reçues, sans passer par l'état du moteur ; contrôles de traçabilité | R-KPI-TA, R-KPI-TR, R-PER-01/02 |
 | `tableau_bord.py` | Serveur web local (sockets) du tableau de bord d'audit ; rapport JSON ponctuel (`--instantane`) | — |
 | `nord.sh` | Lancement sur la VM : démarrer, arrêter, état, surveillance des trois processus ; `audit` = production | R-ROB-05 |
@@ -64,6 +65,7 @@ Le code lit et écrit dans `../donnees/` (hors git) :
 | `../donnees/demandes/demandes_AAAA-MM-JJ.{jsonl,csv}` | Demandes reçues de l'ERP | `collecteur.py` |
 | `../donnees/referentiels.json` | Copie des tables de la base | `referentiels.py --export` |
 | `../donnees/annexe2_confidentiel.json` | Taux horaires et seuil de rentabilité (Annexe 2, **confidentiel, à ne pas publier**) | à créer à la main |
+| `../donnees/prix_carburants.json` | Prix gazole, essence, GPL de l'API (R-PRIX-01) ; absent : valeurs par défaut de `hypotheses.PRIX_ENERGIE` | moteur en direct (toutes les 24 min), `carburants.py`, `paquet_vm.sh` |
 | `../donnees/moteur/evenements_*.csv` | Journal du moteur | `moteur.py` |
 
 `annexe2_confidentiel.json` et `cibles_contrat.json` peuvent aussi être dans `donnees/` à l'intérieur du dossier de code, disposition du miroir GitHub : `../donnees/` est lu en premier, sinon `donnees/` (`hypotheses.chemin_donnees_contrat`, même ordre dans `nord.sh`). Les autres fichiers (demandes, journaux, `run/`) restent dans `../donnees/`.

@@ -157,8 +157,18 @@ TAUX_REMPLI_EN_POURCENT = True
 
 # ---------------------------------------------------------------- Coûts (B8)
 #: Prix de l'énergie par unité de ``TRUCKS_CONSUMPTION`` (L, kg ou kWh), en euros.
-#: Valeurs de repli : l'API carburants n'est pas joignable depuis la VM.
+#: Valeurs par défaut (R-PRIX-01) : le moteur les remplace par celles de ``../donnees/prix_carburants.json``,
+#: écrit par ``carburants.py`` depuis l'API (joignable depuis la VM). L'API ne donne pas l'électricité.
 PRIX_ENERGIE = {"Diesel": 1.70, "Essence": 1.85, "GPL": 1.00, "Electrique": 0.25}
+
+#: R-PRIX-01 : période de lecture de l'API (moteur en direct, ``carburants.py --boucle``), en minutes réelles
+#: (1 jour projet, conseil de la ressource du sujet).
+PERIODE_PRIX_MIN = 24
+
+#: R-FLO-02 : le moteur en direct relit les fiches camion (si le dossier a changé) toutes les
+#: ``RELECTURE_MIN`` minutes réelles (le fichier des prix, lui, est relu dès qu'il change). Les fiches sont régénérées chaque jour
+#: réel et EURO-TransFRET change la liste de ses camions disponibles (Annexe 1, cabotage).
+RELECTURE_MIN = 30
 
 #: Colonne de ``TRUCKS_CONSUMPTION`` pour chaque valeur du champ ``ENERGIE`` des fiches.
 COLONNE_CONSOMMATION = {"Diesel": "DIESEL (L)", "Essence": "GASOLINE (L)",

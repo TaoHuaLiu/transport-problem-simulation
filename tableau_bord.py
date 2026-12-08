@@ -175,6 +175,7 @@ def alertes_sante(services: dict, maintenant: datetime.datetime) -> list:
         for cle, nom, niveau in (("archivage", "écriture LOG_NORTH_*", "critique"),
                                  ("controle", "écriture TRACABILITE_*", "critique"),
                                  ("referentiel", "lecture du référentiel", "attention"),
+                                 ("prix_carburants", "lecture de l'API carburants (R-PRIX-01)", "attention"),
                                  ("evenements", "journal des événements (CSV)", "critique")):
             bdd = moteur.get(cle) or {}
             if bdd.get("actif") and bdd.get("echecs"):

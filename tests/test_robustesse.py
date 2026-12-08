@@ -23,6 +23,8 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import archivage  # noqa: E402
+import carburants  # noqa: E402
 import collecteur  # noqa: E402
 import journalisation  # noqa: E402
 import logging  # noqa: E402
@@ -299,6 +301,184 @@ class TestFichesEcartees(unittest.TestCase):
             moteur.journaliser_fiches_ecartees(ecartees)
         avertissements = [ligne for ligne in journaux.output if ligne.startswith("WARNING")]
         self.assertEqual(len(avertissements), 4)  # « hors usines NORTH » n'est pas un problème
+
+
+class TestRelecture(MoteurTest):
+    """R-FLO-02 et R-PRIX-01 : fiches camion et prix relus en marche, sans jamais arrêter le moteur."""
+
+    def setUp(self) -> None:
+        """Dossier de fiches avec deux camions d'Amsterdam, flotte chargée, veille prête."""
+        super().setUp()
+        self.fiches = os.path.join(self.dossier.name, "fiches")
+        os.makedirs(self.fiches)
+        for immat, reference in (("A1", 150000), ("A2", 150001)):
+            self.ecrire_fiche(immat, reference)
+        self.etat.update({"fiches": self.fiches, "usines": [1],
+                          "flotte": flotte.charger_flotte(self.fiches, self.ref, [1], T0)})
+        self.parametres = {"couts": dict(COUTS), "seuil": 1.0, "marge_h": 0.5}
+        self.chemin_prix = os.path.join(self.dossier.name, "prix_carburants.json")
+        self.veille = moteur.nouvelle_veille(self.etat, T0, self.chemin_prix)
+
+    def ecrire_fiche(self, immat: str, reference: int, frigo: str = "oui") -> None:
+        """Écrit une fiche camion JSON de 19 t diesel.
+
+        :param immat: Immatriculation (nom du fichier).
+        :param reference: ``REFERENCE`` (Amsterdam : 100000 à 199999).
+        :param frigo: ``REMORQUE REFRIGEREE``.
+        """
+        with open(os.path.join(self.fiches, immat + ".json"), "w", encoding="utf-8") as fichier:
+            json.dump({"IMMAT": immat, "REFERENCE": str(reference), "PTAC": "19t", "ENERGIE": "Diesel",
+                       "REMORQUE REFRIGEREE": frigo, "COULEUR": "Blanc"}, fichier)
+
+    def relire(self, minutes: float = 31) -> None:
+        """Relit après ``minutes`` minutes réelles (période : 30 min).
+
+        :param minutes: Minutes réelles écoulées depuis :data:`T0`.
+        """
+        moteur.relire_fiches_et_prix(self.etat, self.ref, self.parametres, self.veille,
+                                     T0 + datetime.timedelta(minutes=minutes))
+
+    def test_avant_la_periode_rien(self) -> None:
+        """Une fiche ajoutée n'est pas vue avant 30 minutes réelles."""
+        self.ecrire_fiche("A3", 150002)
+        self.relire(minutes=10)
+        self.assertNotIn("A3", self.etat["flotte"])
+
+    def test_dossier_inchange_pas_de_relecture(self) -> None:
+        """Dossier inchangé : les fiches ne sont pas relues."""
+        with mock.patch.object(flotte, "charger_flotte", side_effect=AssertionError("relu")):
+            self.relire()
+        self.assertEqual(sorted(self.etat["flotte"]), ["A1", "A2"])
+
+    def test_camion_ajoute_libre_a_son_usine(self) -> None:
+        """Nouvelle fiche : le camion est ajouté, libre à son usine à l'heure de la relecture ; les autres gardent leur état."""
+        self.etat["flotte"]["A1"].update({"position": 13, "libre_a": T0 + datetime.timedelta(minutes=40)})
+        self.ecrire_fiche("A3", 150002)
+        self.relire()
+        a3 = self.etat["flotte"]["A3"]
+        self.assertEqual((a3["position"], a3["libre_a"]), (1, T0 + datetime.timedelta(minutes=31)))
+        self.assertEqual((self.etat["flotte"]["A1"]["position"], self.etat["flotte"]["A1"]["libre_a"]),
+                         (13, T0 + datetime.timedelta(minutes=40)))
+
+    def test_camion_retire_plus_candidat(self) -> None:
+        """Fiche disparue : le camion reste en mémoire, marqué retiré, et n'est plus candidat ni disponible en base."""
+        os.remove(os.path.join(self.fiches, "A1.json"))
+        self.relire()
+        self.assertTrue(self.etat["flotte"]["A1"]["retire"])
+        demande = regles.preparer_demande("D1", champs_test(), T0, self.ref)
+        self.assertEqual([c["IMMAT"] for c in decision.camions_candidats(demande, self.etat["flotte"])], ["A2"])
+        self.assertFalse(archivage.ligne_camion(self.etat["flotte"]["A1"], T0 + datetime.timedelta(hours=2))[-1])
+
+    def test_camion_retire_ne_prend_plus_de_demande(self) -> None:
+        """Le camion d'une tournée ouverte est retiré : la tournée garde son camion mais n'accepte plus de demande."""
+        self.etat["flotte"] = {"A1": self.etat["flotte"]["A1"]}
+        self.tick([(T0, "D1", champs_test(h_dep_h=20.0))], T0)
+        os.remove(os.path.join(self.fiches, "A1.json"))
+        self.relire()
+        tournee = next(iter(self.etat["tournees"].values()))
+        self.assertEqual(tournee["camion"], "A1")
+        demande = regles.preparer_demande("D2", champs_test(h_dep_h=20.0), T0, self.ref)
+        candidats, _ = decision.chercher_plans(demande, self.etat, self.ref, T0, COUTS, list(self.etat["flotte"].values()))
+        self.assertEqual(candidats, [])
+
+    def test_fiche_revenue(self) -> None:
+        """La fiche revient à la relecture suivante : le camion redevient candidat."""
+        chemin = os.path.join(self.fiches, "A1.json")
+        os.rename(chemin, chemin + ".bak")
+        self.relire()
+        os.rename(chemin + ".bak", chemin)
+        self.relire(minutes=62)
+        self.assertNotIn("retire", self.etat["flotte"]["A1"])
+
+    def test_dossier_illisible_flotte_gardee(self) -> None:
+        """Dossier des fiches disparu : flotte gardée, incident signalé, pas d'exception."""
+        for nom in os.listdir(self.fiches):
+            os.remove(os.path.join(self.fiches, nom))
+        os.rmdir(self.fiches)
+        self.relire()
+        self.assertEqual(sorted(self.etat["flotte"]), ["A1", "A2"])
+        self.assertFalse(any(c.get("retire") for c in self.etat["flotte"].values()))
+        self.assertGreater(self.etat["messages"].get("nb", 0), 0)
+
+    def test_aucun_camion_north_flotte_gardee(self) -> None:
+        """Fiches relues sans aucun camion NORTH (montage vide, fichiers en cours d'écriture) : flotte gardée, nouvel essai."""
+        for nom in os.listdir(self.fiches):
+            os.remove(os.path.join(self.fiches, nom))
+        self.ecrire_fiche("B1", 999999)  # hors plages NORTH
+        self.relire()
+        self.assertFalse(any(c.get("retire") for c in self.etat["flotte"].values()))
+        self.ecrire_fiche("A1", 150000)
+        self.relire(minutes=62)
+        self.assertTrue(self.etat["flotte"]["A2"]["retire"])
+
+    def test_erreur_de_lecture_rattrapee(self) -> None:
+        """Une exception pendant la lecture des fiches est signalée ; la flotte reste en place."""
+        self.ecrire_fiche("A3", 150002)
+        with mock.patch.object(flotte, "charger_flotte", side_effect=RuntimeError("panne")):
+            self.relire()
+        self.assertEqual(sorted(self.etat["flotte"]), ["A1", "A2"])
+        self.assertGreater(self.etat["messages"].get("nb", 0), 0)
+
+    def test_nouveau_fichier_de_prix_pris_en_compte(self) -> None:
+        """Le fichier des prix apparaît après le démarrage : les plans suivants utilisent ses prix."""
+        carburants.ecrire_prix({"Diesel": 2.5}, "91170007", self.chemin_prix, T0)
+        self.relire()
+        self.assertEqual(self.parametres["couts"]["prix_energie"]["Diesel"], 2.5)
+        self.assertIn("91170007", self.parametres["couts"]["source_prix"])
+
+
+class TestPrixEnArrierePlan(unittest.TestCase):
+    """R-PRIX-01, R-ROB-01, R-ROB-06 : la lecture de l'API des carburants tourne à part, ne s'arrête jamais sur une erreur."""
+
+    def setUp(self) -> None:
+        """Dossier temporaire et santé vide."""
+        self.dossier = tempfile.TemporaryDirectory()
+        self.chemin = os.path.join(self.dossier.name, "prix_carburants.json")
+        self.sante = robustesse.nouvel_etat_bdd()
+
+    def tearDown(self) -> None:
+        """Supprime le dossier temporaire."""
+        self.dossier.cleanup()
+
+    def test_erreur_inattendue_la_boucle_continue(self) -> None:
+        """Une exception au premier passage est comptée ; le passage suivant écrit le fichier ; l'arrêt est immédiat."""
+        appels = []
+
+        def lire() -> tuple:
+            """API simulée : plante au premier appel, répond au second.
+
+            :return: Prix et station.
+            """
+            appels.append(1)
+            if len(appels) == 1:
+                raise RuntimeError("panne imprévue")
+            return {"Diesel": 2.2}, "91170007"
+
+        with mock.patch.object(carburants, "lire_api", lire):
+            arret = carburants.demarrer_mise_a_jour(self.chemin, periode_min=0.001, sante=self.sante)
+            limite = time.monotonic() + 5
+            while not os.path.exists(self.chemin) and time.monotonic() < limite:
+                time.sleep(0.01)
+            arret.set()
+        self.assertEqual(carburants.charger_prix(self.chemin)["prix"]["Diesel"], 2.2)
+        self.assertEqual(self.sante["echecs"], 0)
+        self.assertIsNotNone(self.sante["dernier_succes"])
+
+    def test_api_injoignable_notee(self) -> None:
+        """API injoignable : échec compté dans la santé (alerte du tableau de bord), aucun fichier écrit."""
+        with mock.patch.object(carburants, "lire_api", return_value=({}, None)):
+            self.assertFalse(carburants.mettre_a_jour(self.chemin, self.sante))
+        self.assertEqual(self.sante["echecs"], 1)
+        self.assertFalse(os.path.exists(self.chemin))
+
+    def test_prix_relus_a_chaque_tick(self) -> None:
+        """Le moteur voit un nouveau fichier de prix sans attendre la période des fiches (30 min)."""
+        etat = {"fiches": self.dossier.name, "usines": [1], "flotte": {}, "messages": {}}
+        parametres = {"couts": dict(COUTS)}
+        veille = moteur.nouvelle_veille(etat, T0, self.chemin)
+        carburants.ecrire_prix({"Diesel": 2.3}, "91170007", self.chemin, T0)
+        moteur.relire_fiches_et_prix(etat, referentiel_test(), parametres, veille, T0 + datetime.timedelta(seconds=5))
+        self.assertEqual(parametres["couts"]["prix_energie"]["Diesel"], 2.3)
 
 
 class TestEtatFlotte(MoteurTest):

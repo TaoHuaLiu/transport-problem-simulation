@@ -101,13 +101,15 @@ def camions_candidats(demande: dict, flotte: dict) -> list:
     Applique les règles R-SPEC-01 et R-SPEC-02 : si :data:`hypotheses.SPEC_BLOQUANTE`,
     seuls les camions qui respectent la SPEC ; sinon tous, ceux qui la
     respectent en premier. Applique R-SPEC-03 dans les deux cas : un camion
-    plus lourd que le PTAC de la SPEC n'est jamais candidat.
+    plus lourd que le PTAC de la SPEC n'est jamais candidat, ni un camion
+    retiré des fiches (R-FLO-02).
 
     :param demande: Demande préparée.
     :param flotte: Flotte ``{IMMAT: camion}``.
     :return: Liste de camions.
     """
-    camions = [c for c in flotte.values() if not regles.ptac_depasse(demande, c)]
+    # R-FLO-02 : un camion retiré des fiches camion n'est plus candidat
+    camions = [c for c in flotte.values() if not c.get("retire") and not regles.ptac_depasse(demande, c)]
     if hypotheses.SPEC_BLOQUANTE:
         return [c for c in camions if not regles.verifier_spec(demande, c)]
     return sorted(camions, key=lambda c: bool(regles.verifier_spec(demande, c)))
@@ -137,6 +139,8 @@ def chercher_plans(demande: dict, etat: dict, ref: dict, maintenant: datetime.da
         if tournee["statut"] != "ouverte" or tournee["id"] == exclure or not compatible(tournee, demande, etat, ref):
             continue
         camion = flotte[tournee["camion"]]
+        if camion.get("retire"):  # R-FLO-02 : la tournée part, mais ne prend plus de demande
+            continue
         # R-CAB-01 : délai de carence du cabotage, vérifié à la mise en route possible du camion
         if regles.cabotage_interdit(demande, camion, ref, max(maintenant, camion["libre_a"])):
             continue

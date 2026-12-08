@@ -99,20 +99,23 @@ def vitesse_kmh(heures: float) -> float:
     return court + (long_ - court) * (heures - 5) / 2
 
 
-def cout_energie(ref: dict, camion: dict, route_h: float) -> float:
+def cout_energie(ref: dict, camion: dict, route_h: float, prix: dict = None) -> float:
     """Coût de l'énergie consommée sur un trajet (``couts.md``).
 
     Sert à la règle R-OPT-01 (choisir le plan le moins coûteux).
     Consommation aux 100 km (``TRUCKS_CONSUMPTION``) × distance (durée ×
-    vitesse moyenne) × prix de l'énergie (:data:`hypotheses.PRIX_ENERGIE`).
+    vitesse moyenne) × prix de l'énergie (R-PRIX-01 : ``couts["prix_energie"]``,
+    lu par :func:`carburants.charger_prix`, sinon :data:`hypotheses.PRIX_ENERGIE`).
 
     :param ref: Référentiel.
     :param camion: Camion (``PTAC``, ``ENERGIE``).
     :param route_h: Temps de conduite pur, en heures projet.
+    :param prix: Prix par énergie, en euros par unité ; ``None`` : :data:`hypotheses.PRIX_ENERGIE`.
     :return: Coût en euros (0 si la consommation est inconnue).
     """
+    prix = prix or hypotheses.PRIX_ENERGIE
     conso = ref["consommation"].get(camion["PTAC"], {}).get(hypotheses.COLONNE_CONSOMMATION.get(camion["ENERGIE"], ""), 0) or 0
-    return conso / 100 * route_h * vitesse_kmh(route_h) * hypotheses.PRIX_ENERGIE.get(camion["ENERGIE"], 0)
+    return conso / 100 * route_h * vitesse_kmh(route_h) * prix.get(camion["ENERGIE"], hypotheses.PRIX_ENERGIE.get(camion["ENERGIE"], 0))
 
 
 def prix_prestation(demande: dict, camion: dict, ref: dict, couts: dict, gamme: str):
@@ -144,7 +147,7 @@ def prix_prestation(demande: dict, camion: dict, ref: dict, couts: dict, gamme: 
     if route is None or not part or gamme not in hypotheses.COEF_PRIX_GAMME or not couts.get("seuil_rentabilite"):
         return None
     duree_h = conduire(route, {"jour": 0.0, "continue": 0.0}) + 2 * hypotheses.DUREE_CHARGEMENT_H
-    c_trajet = duree_h * (couts["taux_conducteur_h"] + couts["taux_vehicule_h"]) + cout_energie(ref, camion, route)
+    c_trajet = duree_h * (couts["taux_conducteur_h"] + couts["taux_vehicule_h"]) + cout_energie(ref, camion, route, couts.get("prix_energie"))
     return round(c_trajet * part / couts["seuil_rentabilite"] * hypotheses.COEF_PRIX_GAMME[gamme], 2)
 
 
@@ -299,7 +302,7 @@ def evaluer_plan(ref: dict, camion: dict, demandes: list, debut: datetime.dateti
             plancher_max = max(plancher_max, regles.equivalent_plancher(a_bord, camion["PTAC"], ref) or 0.0)
             plan["troncons"].append({"de": lieu, "a": cible, "debut": t, "fin": t + vers_delta(ecoule),
                                      "duree_h": route, "demandes": [d["id"] for d in a_bord], "remplissage": remplissage})
-            energie += cout_energie(ref, camion, route)
+            energie += cout_energie(ref, camion, route, couts.get("prix_energie"))
             t += vers_delta(ecoule)
         lieu, type_lieu = cible, type_cible
         if sens == "R":

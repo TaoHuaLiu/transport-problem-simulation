@@ -10,7 +10,9 @@ lui-même. Un camion est représenté par un dictionnaire :
 - ``conduite_jour`` : heures projet conduites depuis le dernier repos quotidien ;
 - ``tournee`` : identifiant de la tournée ouverte qui le réserve, ou ``None`` ;
 - ``cabotage`` : ``{pays: heure réelle}`` de la dernière livraison de cabotage
-  dans chaque pays, début du délai de carence (règle R-CAB-01).
+  dans chaque pays, début du délai de carence (règle R-CAB-01) ;
+- ``retire`` (présent seulement si vrai) : la fiche du camion a disparu à une
+  relecture des fiches (règle R-FLO-02), il n'est plus candidat.
 
 Cet état n'existe qu'en mémoire : pour qu'un moteur relancé ne redonne pas
 un camion déjà parti (règle R-ROB-07), :func:`sauvegarder_etat` l'écrit à
@@ -111,6 +113,64 @@ def charger_flotte(repertoire: str, ref: dict, usines: list, debut: datetime.dat
                          "usine": usine, "position": usine, "libre_a": debut, "conduite_jour": 0.0, "tournee": None,
                          "cabotage": {}}
     return flotte
+
+
+def empreinte_fiches(repertoire: str):
+    """Empreinte du dossier des fiches camion : nom, taille et date de chaque fichier.
+
+    Sert à la règle R-FLO-02 : le moteur ne recharge les fiches que si
+    l'empreinte a changé. Ne lève jamais d'erreur.
+
+    :param repertoire: Dossier des fiches.
+    :return: Tuple trié ``(nom, taille, date)``, ou ``None`` si le dossier est illisible.
+    :rtype: tuple or None
+    """
+    try:
+        with os.scandir(repertoire) as entrees:
+            return tuple(sorted((e.name, e.stat().st_size, e.stat().st_mtime_ns) for e in entrees if e.is_file()))
+    except OSError:
+        return None
+
+
+#: Champs d'un camion tirés de sa fiche, mis à jour quand la fiche change (R-FLO-02).
+CHAMPS_FICHE = ("REFERENCE", "PTAC", "ENERGIE", "COULEUR", "frigo", "usine")
+
+
+def fusionner_flotte(flotte: dict, nouvelle: dict) -> dict:
+    """Applique à la flotte du moteur les fiches camion relues.
+
+    Applique la règle R-FLO-02 :
+
+    - camion nouveau → ajouté, libre à son usine (comme au démarrage, C9) ;
+    - camion toujours là → son état (position, ``libre_a``, conduite, tournée,
+      cabotage) est gardé ; les champs de sa fiche sont mis à jour s'il n'est
+      réservé par aucune tournée ouverte, sinon au relu suivant ;
+    - camion disparu des fiches → marqué ``retire`` : plus jamais candidat
+      (ni nouvelle tournée, ni tournée ouverte), mais gardé en mémoire pour
+      finir sa tournée et pour l'archivage. Il redevient candidat si sa fiche revient.
+
+    :param flotte: Flotte du moteur, modifiée sur place.
+    :param nouvelle: Flotte lue par :func:`charger_flotte` à l'heure courante.
+    :return: ``{"ajoutes", "retires", "revenus", "modifies", "total"}`` (nombres de camions).
+    """
+    bilan = {"ajoutes": 0, "retires": 0, "revenus": 0, "modifies": 0, "total": 0}
+    for immat, camion in nouvelle.items():
+        actuel = flotte.get(immat)
+        if actuel is None:
+            flotte[immat] = camion
+            bilan["ajoutes"] += 1
+            continue
+        if actuel.pop("retire", False):
+            bilan["revenus"] += 1
+        if actuel.get("tournee") is None and any(actuel.get(c) != camion[c] for c in CHAMPS_FICHE):
+            actuel.update({c: camion[c] for c in CHAMPS_FICHE})
+            bilan["modifies"] += 1
+    for immat, camion in flotte.items():
+        if immat not in nouvelle and not camion.get("retire"):
+            camion["retire"] = True
+            bilan["retires"] += 1
+    bilan["total"] = sum(1 for camion in flotte.values() if not camion.get("retire"))
+    return bilan
 
 
 def etat_a_sauvegarder(flotte: dict, maintenant: datetime.datetime) -> dict:

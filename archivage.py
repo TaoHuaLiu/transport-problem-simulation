@@ -103,8 +103,8 @@ def requete_upsert(table: str) -> str:
 def ligne_camion(camion: dict, maintenant: datetime.datetime) -> tuple:
     """Ligne ``LOG_NORTH_CAMION`` d'un camion de la flotte.
 
-    Un camion est disponible s'il n'est réservé par aucune tournée ouverte
-    et qu'il a fini sa tournée précédente.
+    Un camion est disponible s'il n'est réservé par aucune tournée ouverte,
+    qu'il a fini sa tournée précédente et que sa fiche n'a pas été retirée (R-FLO-02).
 
     :param camion: Camion de la flotte (:mod:`flotte`).
     :param maintenant: Heure réelle courante.
@@ -112,7 +112,7 @@ def ligne_camion(camion: dict, maintenant: datetime.datetime) -> tuple:
     """
     return (str(camion["IMMAT"])[:20], str(camion["REFERENCE"])[:20], bool(camion["frigo"]), str(camion["PTAC"])[:3],
             str(camion["ENERGIE"])[:12], str(camion.get("COULEUR", ""))[:30],
-            camion["tournee"] is None and camion["libre_a"] <= maintenant)
+            camion["tournee"] is None and camion["libre_a"] <= maintenant and not camion.get("retire"))
 
 
 def statut_trajet(tournee: dict, etat: dict, maintenant: datetime.datetime) -> str:

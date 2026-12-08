@@ -47,6 +47,7 @@ import os
 import time
 
 import archivage
+import carburants
 import decision
 import flotte as module_flotte
 import hypotheses
@@ -490,6 +491,9 @@ def preparer(arguments: argparse.Namespace, debut: datetime.datetime) -> tuple:
     couts = hypotheses.charger_confidentiel()
     if audit:
         verifier_conditions_audit(fiches, couts)
+    # R-PRIX-01 : prix des carburants du fichier écrit par carburants.py (API), sinon valeurs par défaut
+    prix = carburants.charger_prix()
+    couts.update({"prix_energie": prix["prix"], "source_prix": prix["source"]})
     usines = [referentiels.pk_lieu(ref, nom) for nom in hypotheses.USINES_NORTH]
     ecartees = {}
     flotte = module_flotte.charger_flotte(fiches, ref, usines, debut, ecartees)
@@ -509,10 +513,84 @@ def preparer(arguments: argparse.Namespace, debut: datetime.datetime) -> tuple:
         JOURNAL.error("aucun camion NORTH exploitable dans %s : toutes les demandes seront refusées", os.path.abspath(fiches))
     JOURNAL.info("coûts : %s ; seuil de départ θ = %.2f ; marge W = %.1f h projet",
                  "Annexe 2" if couts["source"] != "defaut" else "taux par défaut", parametres["seuil"], parametres["marge_h"])
+    (JOURNAL.info if prix["depuis_fichier"] else JOURNAL.warning)(
+        "prix des carburants : %s (%s)", prix["source"], ", ".join("%s %.3f €" % (e, p) for e, p in sorted(prix["prix"].items())))
     # Le préfixe des tournées (heure de démarrage) les rend uniques d'un lancement à l'autre (LOG_NORTH_TRAJET)
     etat = {"flotte": flotte, "tournees": {}, "demandes": {}, "compteur": 0,
-            "prefixe": debut.strftime("T%y%m%d%H%M%S-"), "deja_archivees": set(), "messages": {}}
+            "prefixe": debut.strftime("T%y%m%d%H%M%S-"), "deja_archivees": set(), "messages": {},
+            "fiches": fiches, "usines": usines}
     return etat, ref, parametres
+
+
+def nouvelle_veille(etat: dict, debut: datetime.datetime, chemin_prix: str = None) -> dict:
+    """État de la relecture périodique des fiches camion et des prix (règles R-FLO-02, R-PRIX-01).
+
+    :param etat: État du moteur (``fiches`` : dossier des fiches lues au démarrage).
+    :param debut: Heure réelle de démarrage.
+    :param chemin_prix: Fichier des prix (défaut : :data:`carburants.FICHIER_PRIX`).
+    :return: ``{"derniere", "empreinte", "chemin_prix", "date_prix"}``.
+    """
+    chemin_prix = chemin_prix or carburants.FICHIER_PRIX
+    return {"derniere": debut, "empreinte": module_flotte.empreinte_fiches(etat["fiches"]), "chemin_prix": chemin_prix,
+            "date_prix": os.path.getmtime(chemin_prix) if os.path.isfile(chemin_prix) else None}
+
+
+def relire_fiches_et_prix(etat: dict, ref: dict, parametres: dict, veille: dict, maintenant: datetime.datetime,
+                          forcer: bool = False) -> None:
+    """Relit le fichier des prix s'il a changé et, toutes les :data:`hypotheses.RELECTURE_MIN` minutes réelles, les fiches camion.
+
+    Applique les règles R-PRIX-01 (nouveau fichier des prix → nouveaux prix pour
+    les plans suivants, vérifié à chaque appel) et R-FLO-02 (dossier des fiches changé → fiches relues
+    et fusionnées dans la flotte par :func:`flotte.fusionner_flotte`). Garde-fous
+    R-ROB-01 : ne lève jamais d'erreur ; un dossier illisible ou une relecture
+    sans aucun camion NORTH garde la flotte actuelle et réessaie à la relecture suivante.
+
+    :param etat: État du moteur (``flotte``, ``fiches``, ``usines``, ``messages``).
+    :param ref: Référentiel (plages ``ASSIGNED_TRUCKS``, capacités).
+    :param parametres: Paramètres du moteur (``couts`` modifié sur place).
+    :param veille: État de :func:`nouvelle_veille`, modifié sur place.
+    :param maintenant: Heure réelle courante.
+    :param forcer: Relire sans attendre la période (tests).
+    """
+    messages = etat["messages"]
+    # Prix : à chaque appel (une simple date de fichier), car le fil de carburants.py le réécrit toutes les 24 min
+    try:
+        chemin = veille["chemin_prix"]
+        date = os.path.getmtime(chemin) if os.path.isfile(chemin) else None
+        if date != veille["date_prix"]:
+            veille["date_prix"] = date
+            prix = carburants.charger_prix(chemin)
+            parametres["couts"].update({"prix_energie": prix["prix"], "source_prix": prix["source"]})
+            JOURNAL.info("prix des carburants relus : %s", prix["source"])
+    except Exception as erreur:  # R-ROB-01 : les prix précédents restent en place
+        robustesse.signaler(messages, "prix", maintenant, "prix des carburants non relus (%r) : prix précédents gardés"
+                            % erreur, logging.ERROR, "moteur")
+    if not forcer and maintenant - veille["derniere"] < datetime.timedelta(minutes=hypotheses.RELECTURE_MIN):
+        return
+    veille["derniere"] = maintenant
+    try:
+        empreinte = module_flotte.empreinte_fiches(etat["fiches"])
+        if empreinte is None:
+            robustesse.signaler(messages, "fiches", maintenant, "dossier des fiches camion illisible (%s) : flotte gardée"
+                                % etat["fiches"], logging.ERROR, "moteur")
+            return
+        if empreinte == veille["empreinte"]:
+            return
+        ecartees = {}
+        nouvelle = module_flotte.charger_flotte(etat["fiches"], ref, etat["usines"], maintenant, ecartees)
+        if not nouvelle:
+            robustesse.signaler(messages, "fiches", maintenant, "aucun camion NORTH dans les fiches relues (%s) : flotte "
+                                "gardée, nouvel essai dans %d min" % (etat["fiches"], hypotheses.RELECTURE_MIN),
+                                logging.ERROR, "moteur")
+            return
+        veille["empreinte"] = empreinte
+        bilan = module_flotte.fusionner_flotte(etat["flotte"], nouvelle)
+        JOURNAL.info("fiches camion relues : %d camion(s) NORTH disponibles ; %d ajouté(s), %d retiré(s), %d revenu(s), "
+                     "%d modifié(s)", bilan["total"], bilan["ajoutes"], bilan["retires"], bilan["revenus"], bilan["modifies"])
+        journaliser_fiches_ecartees(ecartees)
+    except Exception as erreur:  # R-ROB-01 : la flotte actuelle reste en place
+        robustesse.signaler(messages, "fiches", maintenant, "fiches camion non relues (%r) : flotte gardée" % erreur,
+                            logging.ERROR, "moteur")
 
 
 def journaliser_fiches_ecartees(ecartees: dict) -> None:
@@ -589,6 +667,10 @@ def en_direct(arguments: argparse.Namespace) -> None:
     etat, ref, parametres = preparer(arguments, debut)
     # R-ROB-07 : avant tout, les camions partis avant un arrêt restent occupés
     reprendre_flotte(etat, ref, FICHIER_ETAT_FLOTTE, debut)
+    veille = nouvelle_veille(etat, debut)
+    # R-PRIX-01 : l'API des carburants est lue à part (fil d'exécution), le moteur relit le fichier
+    sante_prix = robustesse.nouvel_etat_bdd(actif=not getattr(arguments, "sans_prix_api", False))
+    arret_prix = carburants.demarrer_mise_a_jour(sante=sante_prix) if sante_prix["actif"] else None
     messages = etat["messages"]
     journal = tracabilite.ouvrir_journal(arguments.sortie, debut)
     journal["messages"] = messages  # incidents du journal comptés avec ceux du moteur (R-ROB-08)
@@ -639,6 +721,7 @@ def en_direct(arguments: argparse.Namespace) -> None:
                 "lignes_illisibles": lecteur.get("ignorees", 0), "journal": os.path.abspath(journal["chemin"]),
                 "evenements": dict(journal["sante"], perdus=journal["perdus"]),
                 "referentiel": dict(sante_ref, source=ref.get("source"), lu_a=ref.get("lu_a")),
+                "prix_carburants": dict(sante_prix, source=parametres["couts"].get("source_prix")),
                 "archivage": dict(archive["sante"], non_archivables=len(archive["non_archivables"]))
                 if archive is not None else robustesse.nouvel_etat_bdd(actif=False),
                 "controle": dict(controle["sante"], non_ecrivables=len(controle["non_ecrivables"]))
@@ -656,6 +739,8 @@ def en_direct(arguments: argparse.Namespace) -> None:
                 if arguments.bdd and maintenant - dernier_rafraichissement >= datetime.timedelta(minutes=1):
                     dernier_rafraichissement = maintenant  # même en échec : un seul essai par minute
                     ref = rafraichir_referentiel(ref, messages, maintenant, sante_ref)
+                # R-FLO-02, R-PRIX-01 : fiches camion et prix des carburants relus toutes les 30 min réelles
+                relire_fiches_et_prix(etat, ref, parametres, veille, maintenant)
                 nouvelles = lire_nouvelles_lignes(lecteur, maintenant)
                 suivi["nouvelles"] += len(nouvelles)
                 executer_tick(etat, ref, nouvelles, maintenant, parametres, journal)
@@ -687,6 +772,8 @@ def en_direct(arguments: argparse.Namespace) -> None:
         JOURNAL.info("arrêt du moteur (%d incident(s) signalé(s), %d ligne(s) illisible(s) ignorée(s)).\n%s",
                      messages.get("nb", 0), lecteur.get("ignorees", 0), tracabilite.resume_kpi(tracabilite.calculer_kpi(etat)))
     finally:
+        if arret_prix is not None:
+            arret_prix.set()
         if not tracabilite.ecrire_en_attente(journal, datetime.datetime.now()) or journal["perdus"]:
             JOURNAL.error("journal des événements : %d ligne(s) jamais écrites à l'arrêt (dernière erreur : %s)",
                           len(journal["en_attente"]) + journal["perdus"], journal["sante"]["derniere_erreur"])
@@ -732,6 +819,8 @@ if __name__ == "__main__":
     parseur.add_argument("--sortie", default=REPERTOIRE_SORTIE, help="dossier des journaux")
     parseur.add_argument("--seuil", type=float, default=None, help="seuil de départ θ (taux de remplissage, 0-1)")
     parseur.add_argument("--marge", type=float, default=None, help="marge W avant le départ au plus tard (h projet)")
+    parseur.add_argument("--sans-prix-api", action="store_true",
+                         help="en direct, ne lit pas l'API des carburants (le fichier ../donnees/prix_carburants.json reste lu)")
     parseur.add_argument("--debug", action="store_true",
                          help="mode débogage : chaque décision, chaque tick et chaque requête SQL dans la console et les journaux")
     parseur.add_argument("--logs", default=None, help="dossier des journaux (défaut : ../donnees/logs)")
