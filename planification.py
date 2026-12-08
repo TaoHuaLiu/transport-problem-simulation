@@ -474,6 +474,25 @@ def retirer_bloquantes(tournee: dict, etat: dict, ref: dict, maintenant: datetim
     return retirees
 
 
+def demandes_en_retard(tournee: dict, etat: dict) -> list:
+    """Demandes d'une tournée que son plan courant fait partir après leur ``H_DEP``.
+
+    Sert à la règle R-DEL-03 : avant de faire partir une tournée dont le plan
+    échoue sur le délai, ces demandes sont retirées et réaffectées plutôt
+    qu'expirées d'office. Lit le plan calculé par :func:`decider_depart`.
+
+    :param tournee: Tournée ouverte, avec son ``plan``.
+    :param etat: État du moteur (``demandes``).
+    :return: Identifiants des demandes en retard (liste vide si le plan est réalisable ou sans détail).
+    """
+    plan = tournee.get("plan") or {}
+    if plan.get("ok") or plan.get("motif") != "DELAI":
+        return []
+    suivi = plan.get("suivi") or {}
+    return [i for i in tournee["demandes"]
+            if "depart_controle" in suivi.get(i, {}) and suivi[i]["depart_controle"] > etat["demandes"][i]["h_dep"]]
+
+
 def faire_partir(tournee: dict, etat: dict, ref: dict, maintenant: datetime.datetime, couts: dict, journal: dict) -> None:
     """Fait partir une tournée et écrit son départ et ses tronçons.
 

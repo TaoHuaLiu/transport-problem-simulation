@@ -6,8 +6,10 @@ barème. Lancement, depuis ``1 - DEV/`` : ``python3 -m unittest tests.test_audit
 """
 
 import datetime
+import json
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -289,6 +291,40 @@ class TestContrat(unittest.TestCase):
         carte = audit.carte_camions(flotte, sources_test()["evenements"], minute(30))
         self.assertEqual(carte["en_route"], [])
         self.assertEqual([lieu["frigo"] for lieu in carte["lieux"] if lieu["nom"] == "Paris"], [1])
+
+    def test_flotte_d_un_autre_jour_ignoree(self) -> None:
+        """Un flotte_moteur.json d'un autre jour n'est pas lu : les fiches du jour peuvent changer de PTAC."""
+        with tempfile.TemporaryDirectory() as dossier:
+            chemin = os.path.join(dossier, "flotte_moteur.json")
+            with open(chemin, "w", encoding="utf-8") as fichier:
+                json.dump(flotte_test(), fichier)
+            self.assertIsNotNone(audit.charger_flotte(chemin, T0.date()))
+            self.assertIsNone(audit.charger_flotte(chemin, (T0 + datetime.timedelta(days=1)).date()))
+            self.assertIsNotNone(audit.charger_flotte(chemin))  # sans jour : pas de vérification
+
+    def test_gamme_inconnue_jamais_celle_du_moteur(self) -> None:
+        """Départ illisible et camion inconnu : gamme « ? » (au dénominateur), pas la gamme haute du moteur."""
+        sources = sources_test()
+        sources["evenements"][8]["DETAIL"] = "illisible"
+        sources["demandes"]["D1"].update({"spec": {"COL": "Bleu"}})
+        rapport = audit.calculer(sources, minute(10), "journal", flotte=None)
+        self.assertEqual(rapport["gammes"]["comptes"].get("haute"), 0)
+        self.assertEqual(rapport["gammes"]["comptes"].get("?"), 1)
+
+    def test_csv_gamme_du_contrat(self) -> None:
+        """L'export CSV donne la gamme du contrat (D1 part 2 h projet avant H_DEP : haute) et la gamme interne à part."""
+        sources = sources_test()
+        sources["evenements"][8]["GAMME"] = "basse"  # gamme interne du moteur, différente
+        lignes = audit.statuts_csv(sources, minute(10), flotte_test()).splitlines()
+        entete = lignes[0].split(";")
+        d1 = dict(zip(entete, [l for l in lignes if l.startswith("D1;")][0].split(";")))
+        self.assertEqual((d1["GAMME"], d1["GAMME_INTERNE"]), ("haute", "basse"))
+
+    def test_source_camions_mixte(self) -> None:
+        """Seul N_F imposé : la source est « mixte », pas « imposee »."""
+        rapport = audit.calculer(sources_test(), minute(10), "journal", flotte=flotte_test(),
+                                 cibles={"camions_frigo": 3})
+        self.assertEqual(rapport["cibles"]["ta"]["source_camions"], "mixte")
 
     def test_cible_imposee(self) -> None:
         """Une cible TA donnée remplace la formule ; N_F / N_S imposés remplacent la flotte."""

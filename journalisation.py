@@ -5,7 +5,7 @@ dans son ``__main__``. Les modules écrivent ensuite par :func:`journal`
 (bibliothèque standard ``logging``, enregistreur ``nord.<module>``) :
 
 - **console** (sortie standard, que ``nord.sh`` copie dans ``../donnees/logs/<service>.log``) :
-  une ligne courte ``[hh:mm:ss] message`` ; ``! `` devant un avertissement, ``!! `` devant une erreur ;
+  une ligne courte ``[hh:mm:ss] message`` ; ``!`` devant un avertissement, ``!!`` devant une erreur ;
 - **fichier JSON** ``../donnees/logs/<service>.jsonl`` : une ligne JSON par message
   (heure à la milliseconde, niveau, module, PID, trace de l'exception), avec rotation
   (:data:`TAILLE_MAX` octets, :data:`NB_ARCHIVES` fichiers gardés) ;

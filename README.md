@@ -28,18 +28,21 @@ Ce dossier est `4 - Spécifications et code/1 - DEV/` du projet (copie publique 
 | `tracabilite.py` | Journal CSV des événements (jamais d'exception : lignes gardées et réécrites si le fichier est en panne) ; calcul de TA et TR (surface au sol) | R-KPI-TA, R-KPI-TR, R-ROB-08 |
 | `archivage.py` | Écrit l'état du moteur dans `LOG_NORTH_CAMION`, `LOG_NORTH_TRAJET`, `LOG_NORTH_ARCHIVAGE_COMMANDE` (`../3 - Documentation/tables-nord.sql`) ; `--etat` pour compter les lignes, `--reinitialiser` pour les vider (moteur arrêté, sauvegarde JSON avant) | R-SPEC-02, R-DEL-01, R-GAM, R-KPI-TR |
 | `tracabilite_controle.py` | Remplit les tables du Contrôle `TRACABILITE_COMMANDE` et `TRACABILITE_TRAJET` pour nos commandes (code de refus D-JUSTIF dans `JUSTIF_REFUS`) ; `--verifier` (schéma) et `--etat` (nos lignes), en lecture seule | R-CTL-01, D-JUSTIF, R-ROB-02 |
+| `verifier_donnees.py` | Contrôle le **contenu** des cinq tables écrites (nos `LOG_NORTH_*`, nos lignes `TRACABILITE_*`) : valeurs autorisées, règles métier, cohérence entre tables, et avec `--demandes` fidélité au flux ERP ; `ERREUR` (code de sortie 1) ou `ALERTE` ; `--sauver`/`--depuis` pour un instantané JSON contrôlable hors VLAN ; lecture seule | R-DEL-01, R-CAP-01, R-FRA-01/02, R-KPI-TR, R-CTL-01, D-JUSTIF, R-ROB-07 |
 | `moteur.py` | Boucle principale, en rejeu (horloge simulée) ou en direct ; enchaîne D-ACC puis D-DEPART, chaque demande et chaque tournée protégée ; relit fiches camion et prix toutes les 30 min (R-FLO-02, R-PRIX-01) | R-ROB-01/02/03/07/08 |
 | `audit.py` | Recalcule les indicateurs d'audit depuis le journal et les demandes reçues, sans passer par l'état du moteur ; contrôles de traçabilité | R-KPI-TA, R-KPI-TR, R-PER-01/02 |
 | `tableau_bord.py` | Serveur web local (sockets) du tableau de bord d'audit ; rapport JSON ponctuel (`--instantane`) | — |
 | `nord.sh` | Lancement sur la VM : démarrer, arrêter, état, surveillance des trois processus ; `audit` = production | R-ROB-05 |
-| `tableau_bord.html`, `static/Chart_min.js` | Page du tableau de bord et Chart.js 2.5 (copie locale, licence MIT) | — |
 | `tables_direct.py` | Lecture seule de nos tables pour l'onglet Tables du tableau de bord | R-ROB-02, R-ROB-06 |
-| `tests/test_decision.py` | Un test par ligne des tables D-ACC et D-DEPART ; taux de remplissage par surface | — |
+| `tableau_bord.html`, `static/Chart_min.js` | Page du tableau de bord et Chart.js 2.5 (copie locale, licence MIT) | — |
+| `tests/test_decision.py` | Un test par ligne des tables D-ACC, D-DEPART et D-CAB ; réparation d'un plan devenu impossible et réaffectation d'une demande en retard au départ ; taux de remplissage par surface | R-DEL-02, R-DEL-03, R-CAB-01 |
 | `tests/test_audit.py` | Statuts finals, TA, TR, contrôles et barème du tableau de bord | — |
 | `tests/test_robustesse.py` | Garde-fous d'exploitation : erreurs sur une demande, une tournée, la base, le CSV, le collecteur ; SIGTERM ; journaux, santé et alertes ; redémarrage (échéances passées, état des camions) ; journal des événements en panne ; fiches écartées | R-ROB-01 à 04, 06 à 08, R-VAL-02, R-FLO-01 |
 | `tests/test_mode_audit.py` | Mode audit : démarrage sur la base seulement, fiches de la VM et Annexe 2 obligatoires, options interdites (moteur et `nord.sh`) | R-ROB-05 |
 | `tests/test_tracabilite_controle.py` | Un test par ligne de D-JUSTIF ; lignes des deux tables du Contrôle ; écriture limitée à nos lignes, reprise après arrêt (base simulée) ; schéma | R-CTL-01, D-JUSTIF |
 | `tests/test_archivage.py` | Lignes et contraintes des tables `LOG_NORTH_*`, statuts des trajets dans le temps, prix, écritures (base simulée), reprise après arrêt | — |
+| `tests/test_carburants.py` | Prix des carburants : lecture de l'API (réponse simulée), bornes, fichier et valeurs par défaut | R-PRIX-01 |
+| `tests/test_verifier_donnees.py` | Contrôle du contenu des tables : chaque règle vérifiée sur des lignes fausses, instantané JSON | R-CTL-01, D-JUSTIF |
 
 Les identifiants `R-…`, `D-…` et `REF-…` renvoient au catalogue `../3 - Documentation/processus.md` §2.5 ; chaque docstring cite la règle qu'elle applique, et `../3 - Documentation/tracabilite.md` relie chaque règle à sa fonction et à son test.
 
@@ -50,6 +53,7 @@ Documentation en cinq couches (`../3 - Documentation/standard-documentation.md`)
 | Document | Contenu |
 |---|---|
 | `../3 - Documentation/standard-documentation.md` | Standard de documentation de l'équipe |
+| `../3 - Documentation/sphinx/` | Documentation HTML du code générée par Sphinx depuis les docstrings, avec `processus.md` et `tracabilite.md` : `sh construire.sh` dans ce dossier (environnement `uv` local, hors VM) → `../../../_build/sphinx/html/index.html` |
 | `../3 - Documentation/processus.md` | Couches 1 à 3 : correspondance avec le pseudo-BPMN du sujet (p. 24) et RACI ; tables D-ACC et D-DEPART, machines à états, catalogue des règles `R-…` et des motifs `REF-…` ; glossaire et diagramme de classes |
 | `../3 - Documentation/tracabilite.md` | Couche 4 : exigence → règle → fonction → test → preuve → état ; test de chaque ligne des tables de décision |
 | `../3 - Documentation/tables-nord.sql`, `schema.md`, `schema-bdd.md` | Nos tables `LOG_NORTH_*` ; schéma des tables fournies |
@@ -64,15 +68,15 @@ Le code lit et écrit dans `../donnees/` (hors git) :
 |---|---|---|
 | `../donnees/demandes/demandes_AAAA-MM-JJ.{jsonl,csv}` | Demandes reçues de l'ERP | `collecteur.py` |
 | `../donnees/referentiels.json` | Copie des tables de la base | `referentiels.py --export` |
-| `../donnees/annexe2_confidentiel.json` | Taux horaires et seuil de rentabilité (Annexe 2, **confidentiel, à ne pas publier**) | à créer à la main |
+| `../donnees/annexe2_confidentiel.json` | Taux horaires et seuil de rentabilité (Annexe 2 ; publication autorisée par l'équipe le 24/11/2026, aussi publié dans `donnees/` du miroir GitHub) | à créer à la main |
 | `../donnees/prix_carburants.json` | Prix gazole, essence, GPL de l'API (R-PRIX-01) ; absent : valeurs par défaut de `hypotheses.PRIX_ENERGIE` | moteur en direct (toutes les 24 min), `carburants.py`, `paquet_vm.sh` |
 | `../donnees/moteur/evenements_*.csv` | Journal du moteur | `moteur.py` |
 
 `annexe2_confidentiel.json` et `cibles_contrat.json` peuvent aussi être dans `donnees/` à l'intérieur du dossier de code, disposition du miroir GitHub : `../donnees/` est lu en premier, sinon `donnees/` (`hypotheses.chemin_donnees_contrat`, même ordre dans `nord.sh`). Les autres fichiers (demandes, journaux, `run/`) restent dans `../donnees/`.
 
-## Sur la VM ENSIBS
 Sans `annexe2_confidentiel.json`, le moteur tourne avec des taux fictifs (seul le classement des plans compte). Le seuil de départ θ et la marge W ne dépendent pas de ce fichier : par défaut θ = 0,85 (`hypotheses.SEUIL_DEPART_DEFAUT`, comparé au remplissage au départ du premier lieu de chargement) et W = 0,25 h projet (`hypotheses.MARGE_DEPART_H`), valeurs du balayage du 2026-11-16 (`../../_build/rejeu-c13/`) ; `--seuil` et `--marge` les remplacent. Une tournée peut charger dans plusieurs lieux (`hypotheses.REGROUPER_ENTRE_LIEUX_DEP`) : tous les chargements, puis toutes les livraisons. Cabotage (R-CAB-01, Annexe 1) : un camion qui a livré une demande nationale hors de son pays (pays de son usine d'attache) n'en prend pas d'autre dans ce pays pendant 96 h projet = 96 minutes réelles (`hypotheses.CABOTAGE_ACTIF`, `CARENCE_CABOTAGE_H`). Sans `referentiels.json`, il génère un référentiel d'exemple dans `_build/` (valeurs du sujet + estimations, signalées au démarrage).
 
+## Sur la VM ENSIBS
 
 `nord.sh` lance et surveille la chaîne (collecteur, moteur `--direct --bdd --archiver`, tableau de bord sur le VLAN) :
 
@@ -99,6 +103,7 @@ python3 moteur.py --direct --bdd --archiver --controle                     # lit
 python3 tracabilite_controle.py --verifier                         # tables du Contrôle présentes et conformes à leur spécification ?
 python3 tracabilite_controle.py --etat                             # nos lignes par statut et code de refus (lecture seule)
 python3 archivage.py --etat                                        # lignes par statut dans les tables LOG_NORTH_* (lecture seule)
+python3 verifier_donnees.py --demandes ../donnees/demandes          # contenu des 5 tables : règles, cohérence, flux ERP (lecture seule)
 python3 archivage.py --reinitialiser                               # vide LOG_NORTH_* (moteur arrêté ; demande OUI ; sauvegarde ../donnees/sauvegardes/)
 python3 tableau_bord.py --hote 0.0.0.0                             # tableau de bord : http://IP_VM:10000/
 ```
@@ -232,10 +237,10 @@ Au-delà, la demande est hors contrat (pas de plan). Une SPEC non respectée fai
 | Fenêtre d'audit | Début et durée (2 h par défaut) ; « Démarrer l'audit maintenant » ; barre de progression. Une demande reçue dans la fenêtre et partie après sa fin compte comme partie |
 | Graphiques | Statut final des demandes par heure de réception, TA cumulé, remplissage par heure de départ, distribution du remplissage, gammes, motifs de refus |
 | Contrôles | Demandes sans décision, acquittées en retard, parties après `H_DEP`, acquittées puis refusées, hors périmètre au journal, absentes du collecteur, décisions lentes ; en direct, moteur ou collecteur silencieux depuis plus de 60 s |
-| Exports | `/api/rapport.json` (rapport de la fenêtre, pièce pour l'audit) et `/api/statuts.csv` (statut final de chaque demande NORTH, à comparer avec le décompte du Contrôle) |
-
-| Onglet Tables en base | `tables_direct.py` : dernières lignes de `LOG_NORTH_*` et de nos lignes de `TRACABILITE_*` (session en lecture seule, `SELECT` seulement, liste fermée de tables), décompte par statut, écart avec le nombre de commandes décidées au journal. Délais bornés, cache 5 s, pas de nouvel essai pendant 30 s après un échec (R-ROB-02, R-ROB-06) ; `--sans-tables` le désactive |
+| Onglet Tables en base | `tables_direct.py` : dernières lignes de `LOG_NORTH_*` et de nos lignes de `TRACABILITE_*` (session en lecture seule, `SELECT` seulement, liste fermée de tables), décompte par statut, et commandes décidées au journal du lancement en cours absentes de la table (les lignes des lancements précédents ne comptent pas). Délais propres à ce lien (connexion 3 s, requête 2 s) et budget de 3 s par lecture : une base lente ou injoignable ne bloque pas le tableau de bord, la dernière lecture est resservie avec un avertissement, pas de nouvel essai pendant 30 s (R-ROB-02, R-ROB-06) ; `--sans-tables` le désactive |
 | Onglet Carte des camions | Carte schématique (pas de fond de carte) des 18 lieux : camions à l'arrêt par lieu, camions en route placés sur leur tronçon en cours (journal), chargés ou à vide (`audit.carte_camions`). Lien direct : `http://IP_VM:10000/#carte` |
+| Exports | `/api/rapport.json` (rapport de la fenêtre, pièce pour l'audit) et `/api/statuts.csv` (statut final de chaque demande NORTH, à comparer avec le décompte du Contrôle ; `GAMME` = gamme du contrat §4.2, `GAMME_INTERNE` = gamme du moteur pour information) |
+
 ```bash
 python3 tableau_bord.py                                    # http://localhost:10000/
 python3 tableau_bord.py --hote 0.0.0.0 --port 10000       # accessible depuis le VLAN 40

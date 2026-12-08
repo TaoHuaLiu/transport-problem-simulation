@@ -1015,6 +1015,64 @@ class TestTablesDirect(unittest.TestCase):
         self.assertTrue(all('"ID_ENTRE" ~ %(motif)s' in r for r in requetes))
         self.assertEqual(reponse["lignes"][0][1], "2026-11-24 15:00:00")
 
+    def test_delais_courts_du_lien(self) -> None:
+        """Le lien de l'onglet a ses propres délais, plus courts que le moteur (R-ROB-02)."""
+        lien, parametres = tables_direct.nouveau_lien(), {}
+
+        def connecteur(**options) -> _ConnexionFactice:
+            """Garde les paramètres de connexion.
+
+            :param options: Paramètres de connexion.
+            :type options: object
+            :return: Connexion factice.
+            """
+            parametres.update(options)
+            return _ConnexionFactice([])
+
+        tables_direct.lire_table(lien, "LOG_NORTH_TRAJET", connecteur=connecteur)
+        self.assertEqual(parametres["connect_timeout"], tables_direct.DELAI_CONNEXION_S)
+        self.assertIn("statement_timeout=%d" % tables_direct.DELAI_REQUETE_MS, parametres["options"])
+
+    def test_base_lente_resert_la_derniere_lecture(self) -> None:
+        """Budget dépassé : requêtes restantes abandonnées, pause, dernière lecture resservie marquée périmée."""
+        lien = tables_direct.nouveau_lien()
+        connexion = _ConnexionFactice([])
+        tables_direct.lire_table(lien, "LOG_NORTH_TRAJET", connecteur=lambda **p: connexion)
+        instant, ancienne = lien["cache"][("LOG_NORTH_TRAJET", 50)]
+        lien["cache"][("LOG_NORTH_TRAJET", 50)] = (instant - 60, ancienne)  # cache expiré
+        budget = tables_direct.BUDGET_S
+        tables_direct.BUDGET_S = -1.0  # toute lecture dépasse le budget
+        try:
+            reponse = tables_direct.lire_table(lien, "LOG_NORTH_TRAJET", connecteur=lambda **p: connexion)
+        finally:
+            tables_direct.BUDGET_S = budget
+        self.assertTrue(reponse["perime"])
+        self.assertIn("TimeoutError", reponse["erreur"])
+        self.assertEqual(reponse["total"], 3)  # valeurs de la lecture précédente
+        self.assertEqual(lien["sante"]["echecs"], 1)
+        self.assertGreater(lien["pause_jusqu_a"], time.monotonic())
+        en_pause = tables_direct.lire_table(lien, "LOG_NORTH_TRAJET", connecteur=lambda **p: self.fail("connexion"))
+        self.assertTrue(en_pause["perime"])  # pendant la pause : pas de connexion, ancienne lecture
+
+    def test_comptage_limite_au_lancement(self) -> None:
+        """Avec les commandes du journal, la base compte seulement leurs lignes ; sans, pas de comptage."""
+        lien, requetes = tables_direct.nouveau_lien(), []
+        connexion = _ConnexionFactice(requetes)
+        reponse = tables_direct.lire_table(lien, "TRACABILITE_COMMANDE", connecteur=lambda **p: connexion,
+                                           ids=["26L08Q01UDUS2GVIE42E"])
+        self.assertEqual(reponse["du_journal"], 3)
+        self.assertTrue(any("ANY(%(ids)s)" in r and '"ID_ENTRE" ~ %(motif)s' in r for r in requetes))
+        self.assertTrue(all(r.lstrip().upper().startswith("SELECT") for r in requetes))
+        requetes.clear()
+        reponse = tables_direct.lire_table(tables_direct.nouveau_lien(), "TRACABILITE_COMMANDE",
+                                           connecteur=lambda **p: connexion)
+        self.assertIsNone(reponse["du_journal"])
+        self.assertFalse(any("ANY(" in r for r in requetes))
+
+    def test_spec_json_affichee_en_json(self) -> None:
+        """Une colonne json (dict) s'affiche en texte JSON, pas en syntaxe Python."""
+        self.assertEqual(tables_direct._texte({"PTAC": "12t"}), '{"PTAC": "12t"}')
+
     def test_table_inconnue_refusee(self) -> None:
         """Un nom de table hors de la liste n'atteint jamais la base."""
         lien = tables_direct.nouveau_lien()

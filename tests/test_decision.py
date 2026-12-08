@@ -372,6 +372,60 @@ class TestReparation(unittest.TestCase):
         self.assertEqual(self.tournee["demandes"], ["D2"])
 
 
+class TestRetardAuDepart(unittest.TestCase):
+    """Règle R-DEL-03 : une demande en retard dans sa tournée est réaffectée avant le départ, pas expirée d'office.
+
+    Cas du run VM du 2026-12-08 (26L08Q01UDUS2GVIE42E) : tournée chargeant à
+    Amsterdam puis à Dusseldorf ; le rafraîchissement des temps de trajet rend
+    Dusseldorf atteint trop tard, alors qu'un frigo libre à Dusseldorf peut
+    encore prendre la demande avant ``H_DEP``.
+    """
+
+    def setUp(self) -> None:
+        """T00001 sur F1 : D1 Amsterdam → Paris et D2 Dusseldorf → Paris (40 % < θ, elle attend) ; F2 libre à Dusseldorf."""
+        self.ref = referentiel_test()
+        self.ref["trajets"].update({(1, 6): 2.0, (6, 6): 1.0, (6, 13): 5.0})
+        referentiels.construire_index(self.ref)
+        self.etat = {"flotte": {"F1": camion_test("F1"), "F2": camion_test("F2", position=6)}, "tournees": {},
+                     "demandes": {}, "compteur": 1}
+        self.parametres = {"couts": COUTS, "seuil": 0.9, "marge_h": 1.0}
+        self.journal = tracabilite.ouvrir_journal(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "_build", "tests"), T0, "_test")
+        d1 = demande_test(self.ref, "D1", qte=4, h_dep_h=40.0)
+        d2 = demande_test(self.ref, "D2", loc_dep="Dusseldorf", qte=4, h_dep_h=8.0)
+        self.tournee = {"id": "T00001", "camion": "F1", "nature": "frais", "demandes": ["D1", "D2"], "statut": "ouverte",
+                        "plan": {}}
+        for demande in (d1, d2):
+            demande.update({"etat": "ACCEPTEE", "tournee": "T00001"})
+            self.etat["demandes"][demande["id"]] = demande
+        self.etat["tournees"]["T00001"] = self.tournee
+        self.etat["flotte"]["F1"]["tournee"] = "T00001"
+        self.assertEqual(planification.decider_depart(self.tournee, self.etat, self.ref, T0, self.parametres), "attendre")
+        self.ref["trajets"][(1, 6)] = 8.0  # rafraîchissement : Amsterdam → Dusseldorf passe de 2 à 8 h projet
+
+    def test_demande_en_retard_identifiee(self) -> None:
+        """Après le rafraîchissement, le plan échoue sur le délai et seule D2 part après son H_DEP."""
+        self.assertEqual(planification.decider_depart(self.tournee, self.etat, self.ref, T0, self.parametres), "partir")
+        self.assertEqual(self.tournee["plan"]["motif"], "DELAI")
+        self.assertEqual(planification.demandes_en_retard(self.tournee, self.etat), ["D2"])
+
+    def test_reaffectee_au_lieu_d_expiree(self) -> None:
+        """R-DEL-03 : D2 passe sur F2 (REAFFECTATION) ; T00001 garde D1 et, de nouveau sous θ avec du temps, attend."""
+        moteur_decider_tournee(self.tournee, self.etat, self.ref, self.parametres, self.journal)
+        d2 = self.etat["demandes"]["D2"]
+        self.assertEqual(d2["etat"], "ACCEPTEE")
+        self.assertEqual(self.etat["tournees"][d2["tournee"]]["camion"], "F2")
+        self.assertEqual((self.tournee["statut"], self.tournee["demandes"]), ("ouverte", ["D1"]))
+
+    def test_sans_autre_camion_expire(self) -> None:
+        """R-DEL-03 : sans autre frigo, D2 expire avec le motif de D-ACC ; D1 reste acceptée dans T00001."""
+        del self.etat["flotte"]["F2"]
+        moteur_decider_tournee(self.tournee, self.etat, self.ref, self.parametres, self.journal)
+        self.assertEqual(self.etat["demandes"]["D2"]["etat"], "EXPIREE")
+        self.assertIn(self.etat["demandes"]["D2"]["motif"], ("REF-FRIGO", "REF-DELAI", "REF-CAMION"))
+        self.assertEqual(self.etat["demandes"]["D1"]["etat"], "ACCEPTEE")
+        self.assertEqual(self.tournee["demandes"], ["D1"])
+
+
 def moteur_decider_tournee(tournee: dict, etat: dict, ref: dict, parametres: dict, journal: dict) -> None:
     """Appelle :func:`moteur.decider_tournee` à :data:`T0` (import tardif : le moteur charge plus de modules).
 

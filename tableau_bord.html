@@ -473,7 +473,7 @@ function afficherScore(r) {
   else if (ta.valeur === null) f.push("<b>TA cible inconnue</b> : N_F / N_S manquent (pas de flotte_moteur.json : lancer le moteur en direct, ou --camions-frigo / --camions-sec)");
   else f.push("<b>TA cible " + pct(ta.valeur) + "</b> = (min(k × N_F, 75 % × N_D,frais) + min(k × N_S, 75 % × N_D,sec)) / N_D = (min(" + nb(ta.capacite_frais, 0) + ", " + nb(ta.plafond_frais, 0) +
     ") + min(" + nb(ta.capacite_sec, 0) + ", " + nb(ta.plafond_sec, 0) + ")) / " + nb(ta.n_frais + ta.n_sec) + " ; k = 2,5 × " + nb(ta.duree_h, 2) + " h = " + nb(ta.k, 2) +
-    " ; N_F / N_S = " + nb(ta.camions_frigo) + " / " + nb(ta.camions_sec) + (ta.source_camions === "imposee" ? " (imposés)" : " (flotte du moteur)") + " ; N_D frais / sec = " + nb(ta.n_frais) + " / " + nb(ta.n_sec));
+    " ; N_F / N_S = " + nb(ta.camions_frigo) + " / " + nb(ta.camions_sec) + ({ imposee: " (imposés)", mixte: " (l’un imposé, l’autre lu dans la flotte du moteur)", moteur: " (flotte du moteur)" }[ta.source_camions] || "") + " ; N_D frais / sec = " + nb(ta.n_frais) + " / " + nb(ta.n_sec));
   f.push(c.tr.source === "fixee" ? "<b>TR cible " + pct(c.tr.valeur, 0) + "</b> imposée" :
     "<b>TR cible " + pct(c.tr.valeur, 0) + "</b> : débit q = " + (c.tr.debit === null ? "—" : nb(c.tr.debit, 0)) + " demandes NORTH / h réelle (62 % dès 1 000, 55 % dès 500, 46 % dès 250, sinon 40 %)");
   f.push("<b>Gammes</b> : au moins " + pct(c.part_haute.valeur, 0) + " en haute et " + pct(c.part_haute_mediane.valeur, 0) + " en haute + médiane ; PTAC dépassé éliminatoire : compté hors gamme et refusé au TA (lecture prudente)");
@@ -736,11 +736,13 @@ function afficherTable(r) {
     p.push("<span>" + nb(r.total) + " ligne(s) · " + nb(r.lignes.length) + " affichée(s), les plus récentes d’abord</span>");
     Object.keys(r.groupes).forEach(function (g) { p.push("<span>" + esc(g) + " : <b>" + nb(r.groupes[g]) + "</b></span>"); });
     p.push("<span>lu à " + esc((r.lu_a || "").slice(11)) + (r.cache ? " (cache)" : "") + "</span>");
+    // Base lente ou en échec : la dernière lecture réussie est resservie (tables_direct._ancienne_reponse)
+    if (r.perime) p.push("<span class='ko'>⚠ lecture ancienne, base lente ou injoignable : " + esc(r.erreur) + "</span>");
   }
   if (r.journal) {
-    var ecart = r.ok ? r.journal.decidees - r.total : null;
-    p.push("<span class='" + (ecart ? "ko" : "") + "'>journal du moteur : " + nb(r.journal.decidees) + " demandes décidées, " + nb(r.journal.parties) + " parties" +
-      (ecart === null ? "" : ecart === 0 ? " · ✓ même nombre que la table" : " · écart " + nb(ecart) + " (écritures en retard ou perdues ?)") + "</span>");
+    var ecart = r.ok && r.du_journal !== null && r.du_journal !== undefined ? r.journal.decidees - r.du_journal : null;
+    p.push("<span class='" + (ecart ? "ko" : "") + "'>journal du moteur (ce lancement) : " + nb(r.journal.decidees) + " demandes décidées, " + nb(r.journal.parties) + " parties" +
+      (ecart === null ? "" : ecart === 0 ? " · ✓ toutes dans la table" : " · " + nb(ecart) + " absente(s) de la table (écritures en retard ou perdues ?)") + "</span>");
   }
   document.getElementById("puces-table").innerHTML = p.join("");
   document.getElementById("th-table").innerHTML = "<tr>" + r.colonnes.map(function (c) { return "<th>" + esc(c) + "</th>"; }).join("") + "</tr>";

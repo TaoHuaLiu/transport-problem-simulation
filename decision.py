@@ -251,20 +251,20 @@ def traiter_demande(demande: dict, etat: dict, ref: dict, maintenant: datetime.d
 
     Implémente la table D-ACC (première ligne qui correspond) :
 
-    1. hors périmètre NORTH (R-PER-01/02) → ignorer ;
-    2. données inexploitables (R-VAL-01) → REF-DONNEES ;
-    2b. données valides mais ``H_DEP`` déjà dépassée à la lecture, par exemple
-        demande reçue pendant un arrêt du moteur (R-VAL-02) → REF-EXPIREE ;
-    3. aucun camion de la flotte ne respecte la SPEC (R-SPEC-01) → REF-SPEC,
-       seulement si :data:`hypotheses.SPEC_BLOQUANTE` ; sinon la demande
-       continue et sa gamme sera abaissée (R-SPEC-02) ;
-    3a. tous les camions de la flotte sont plus lourds que le PTAC de la SPEC
-       (R-SPEC-03) → REF-SPEC ;
-    4. frais sans aucun frigo compatible dans la flotte (R-FRA-01) → REF-FRIGO ;
-    5. à 7. aucun plan réalisable → REF-CAMION / REF-FRIGO, REF-DELAI ou
-       REF-CONDUCTEUR (voir :func:`motif_sans_candidat`) ;
-    8. insertion possible dans une tournée ouverte → accepter ;
-    9. sinon nouvelle tournée avec un camion libre → accepter.
+    - ligne 1 : hors périmètre NORTH (R-PER-01/02) → ignorer ;
+    - ligne 2 : données inexploitables (R-VAL-01) → REF-DONNEES ;
+    - ligne 2b : données valides mais ``H_DEP`` déjà dépassée à la lecture, par
+      exemple demande reçue pendant un arrêt du moteur (R-VAL-02) → REF-EXPIREE ;
+    - ligne 3 : aucun camion de la flotte ne respecte la SPEC (R-SPEC-01) →
+      REF-SPEC, seulement si :data:`hypotheses.SPEC_BLOQUANTE` ; sinon la
+      demande continue et sa gamme sera abaissée (R-SPEC-02) ;
+    - ligne 3a : tous les camions de la flotte sont plus lourds que le PTAC de
+      la SPEC (R-SPEC-03) → REF-SPEC ;
+    - ligne 4 : frais sans aucun frigo compatible dans la flotte (R-FRA-01) → REF-FRIGO ;
+    - lignes 5 à 7 : aucun plan réalisable → REF-CAMION / REF-FRIGO, REF-DELAI
+      ou REF-CONDUCTEUR (voir :func:`motif_sans_candidat`) ;
+    - ligne 8 : insertion possible dans une tournée ouverte → accepter ;
+    - ligne 9 : sinon nouvelle tournée avec un camion libre → accepter.
 
     Entre les lignes 8 et 9, on retient d'abord un plan dont le camion respecte
     la SPEC (R-SPEC-02, pour garder la meilleure gamme), puis le coût marginal

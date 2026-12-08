@@ -486,20 +486,29 @@ def _lire_flotte(chemin: str) -> dict:
         return json.load(fichier)
 
 
-def charger_flotte(chemin: str = FICHIER_FLOTTE) -> dict:
+def charger_flotte(chemin: str = FICHIER_FLOTTE, jour: datetime.date = None) -> dict:
     """Lit l'état de la flotte du moteur, s'il existe (moteur en direct seulement).
 
     Ne lève jamais d'erreur : un fichier absent, en cours de remplacement ou
     illisible donne ``None`` et le tableau de bord affiche « flotte inconnue ».
+    Un état d'un autre jour que ``jour`` donne aussi ``None`` : les fiches camion
+    sont régénérées chaque jour réel, une même immatriculation peut changer de
+    PTAC, et l'état d'hier fausserait le contrôle du PTAC dépassé et N_F / N_S
+    (même règle que :func:`flotte.restaurer_etat`).
 
     :param chemin: Fichier ``flotte_moteur.json``.
+    :param jour: Jour mesuré (jour de l'horloge du rapport) ; ``None`` pour ne pas vérifier.
     :return: ``{"jour", "camions": {immat: {"PTAC", "frigo", "usine", "position", "libre_a", "reserve"…}}}``, ou ``None``.
     """
     try:
         if not chemin or not os.path.isfile(chemin):
             return None
         flotte = _lire_avec_cache(chemin, _lire_flotte)
-        return flotte if isinstance(flotte.get("camions"), dict) else None
+        if not isinstance(flotte.get("camions"), dict):
+            return None
+        if jour is not None and flotte.get("jour") != jour.strftime("%Y-%m-%d"):
+            return None
+        return flotte
     except (OSError, ValueError, AttributeError):
         return None
 
@@ -576,7 +585,10 @@ def classer_gammes(statuts: dict, flotte: dict) -> None:
     """Ajoute à chaque demande partie sa gamme au sens du contrat (:func:`gamme_contrat`).
 
     La gamme écrite par le moteur dans le journal (``GAMME``) suit nos seuils
-    internes (``methode-contrat.md`` §3) : elle est gardée dans ``gamme_moteur``.
+    internes (``methode-contrat.md`` §3) : elle est gardée dans ``gamme_moteur``
+    et ne remplace jamais la gamme du contrat. Si aucun critère du contrat
+    n'est évaluable (départ illisible et camion inconnu), la gamme reste
+    ``None`` : comptée « ? » au dénominateur, jamais haute par défaut.
 
     :param statuts: Statuts (:func:`statuts_demandes`), modifiés sur place.
     :param flotte: État de la flotte du moteur (fiches des camions), ou ``None``.
@@ -587,7 +599,7 @@ def classer_gammes(statuts: dict, flotte: dict) -> None:
             continue
         avance = (suivi["h_dep"] - suivi["depart"]).total_seconds() / 60 if suivi["h_dep"] and suivi["depart"] else None
         classe = gamme_contrat(avance, suivi.get("spec"), camions.get(suivi.get("immat")) if flotte else None)
-        suivi.update({"gamme_moteur": suivi["gamme"], "gamme": classe["gamme"] or suivi["gamme"],
+        suivi.update({"gamme_moteur": suivi["gamme"], "gamme": classe["gamme"],
                       "gamme_delai": classe["delai"], "gamme_spec": classe["spec"]})
 
 
@@ -899,6 +911,21 @@ def _compte_type(fenetre: dict, frais: bool) -> dict:
     return {"recues": len(groupe), "partie": parties, "ta": parties / len(groupe) if groupe else None}
 
 
+def _source_camions(cibles: dict, flotte_connue: bool) -> str:
+    """Origine de N_F / N_S pour l'affichage de la cible TA.
+
+    :param cibles: Cibles (``camions_frigo``, ``camions_sec`` imposés ou ``None``).
+    :param flotte_connue: ``True`` si l'état de la flotte du moteur est lu.
+    :return: ``imposee`` (les deux imposés), ``mixte`` (un seul imposé), ``moteur`` ou ``None``.
+    """
+    imposes = [cibles["camions_frigo"] is not None, cibles["camions_sec"] is not None]
+    if all(imposes):
+        return "imposee"
+    if any(imposes):
+        return "mixte"
+    return "moteur" if flotte_connue else None
+
+
 def calculer(sources: dict, maintenant: datetime.datetime, horloge: str, debut: datetime.datetime = None,
              duree_min: float = None, seuil: float = None, cibles: dict = None, taux_horaire: float = None,
              flotte: dict = None) -> dict:
@@ -993,8 +1020,7 @@ def calculer(sources: dict, maintenant: datetime.datetime, horloge: str, debut: 
         "ta": {**formule_ta, "formule": formule_ta["valeur"], "valeur": cible_ta,
                "source": "fixee" if cibles["ta"] is not None else "contrat",
                "n_frais": n_frais, "n_sec": n_sec, "camions_frigo": n_frigo, "camions_sec": n_non_frigo,
-               "source_camions": "imposee" if cibles["camions_frigo"] is not None else
-               ("moteur" if camions["connue"] else None), "duree_h": duree_h},
+               "source_camions": _source_camions(cibles, camions["connue"]), "duree_h": duree_h},
         "tr": {"valeur": cible_tr, "source": "fixee" if cibles["tr"] is not None else "contrat", "debit": debit},
         "part_haute": {"valeur": cibles["part_haute"]}, "part_haute_mediane": {"valeur": cibles["part_haute_mediane"]}}
 
@@ -1098,6 +1124,10 @@ def calculer(sources: dict, maintenant: datetime.datetime, horloge: str, debut: 
 def statuts_csv(sources: dict, maintenant: datetime.datetime, flotte: dict = None) -> str:
     """Exporte le statut final de chaque demande NORTH, pour comparer avec l'audit du Contrôle.
 
+    ``GAMME`` est la gamme du contrat §4.2 (:func:`classer_gammes`), la même que
+    celle du tableau de bord ; ``GAMME_INTERNE`` est celle du moteur (seuils de
+    ``methode-contrat.md`` §3, prix de la prestation), donnée pour information.
+
     :param sources: Sources lues par :func:`charger_sources`.
     :param maintenant: Heure réelle de référence.
     :param flotte: État de la flotte du moteur : les parties à PTAC dépassé passent refusées (contrat §4.2).
@@ -1105,13 +1135,15 @@ def statuts_csv(sources: dict, maintenant: datetime.datetime, flotte: dict = Non
     """
     statuts = statuts_demandes(sources["evenements"], sources["demandes"], maintenant)
     appliquer_ptac_depasse(statuts, flotte)
-    lignes = ["ID_DEMANDE;USINE;TYPE_MVT;H_RECEPTION;H_DEP;STATUT;MOTIF;GAMME;H_DECISION;DEPART_CONTROLE"]
+    classer_gammes(statuts, flotte)  # GAMME = gamme du contrat §4.2, comme au tableau de bord
+    lignes = ["ID_DEMANDE;USINE;TYPE_MVT;H_RECEPTION;H_DEP;STATUT;MOTIF;GAMME;H_DECISION;DEPART_CONTROLE;GAMME_INTERNE"]
     format_h = lambda h: h.strftime(FORMAT_DATE) if h else ""  # noqa: E731
     for id_demande, s in sorted(statuts.items(),
                                 key=lambda element: element[1]["h_reception"] or datetime.datetime.min):
         lignes.append(";".join([id_demande, s["usine"].capitalize(), s["type_mvt"], format_h(s["h_reception"]),
                                 format_h(s["h_dep"]), "hors_perimetre" if s["hors_perimetre"] else s["statut"],
-                                s["motif"], s["gamme"], format_h(s["h_decision"]), format_h(s["depart"])]))
+                                s["motif"], s["gamme"] or "", format_h(s["h_decision"]), format_h(s["depart"]),
+                                s.get("gamme_moteur") or ""]))
     return "\n".join(lignes) + "\n"
 
 

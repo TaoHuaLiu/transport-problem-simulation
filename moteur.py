@@ -239,6 +239,9 @@ def decider_tournee(tournee: dict, etat: dict, ref: dict, maintenant: datetime.d
 
     Si D-DEPART répond « réparer » (ligne 0, R-DEL-02), la tournée est
     réparée (:func:`reparer_tournee`) puis D-DEPART est réévaluée une fois.
+    Si elle doit partir alors que son plan fait partir des demandes après
+    leur ``H_DEP`` (R-DEL-03), ces demandes sont réaffectées
+    (:func:`reaffecter_en_retard`) puis D-DEPART est réévaluée une fois.
     Si D-DEPART répond « refuser » (ligne 3), les demandes à bord sont
     refusées avec le motif ``REF-RENTABILITE`` (R-RENT-01). Applique la règle
     R-ROB-01 : une exception est signalée et la tournée reste ouverte ; elle
@@ -261,6 +264,14 @@ def decider_tournee(tournee: dict, etat: dict, ref: dict, maintenant: datetime.d
             choix = planification.decider_depart(tournee, etat, ref, maintenant, parametres)
             if choix == "reparer":
                 choix = "partir"  # dernier recours : faire_partir retire ce qui ne peut plus partir
+        if choix == "partir" and planification.demandes_en_retard(tournee, etat):
+            # R-DEL-03 : les demandes en retard dans cette tournée sont réaffectées avant le départ, puis on redécide
+            reaffecter_en_retard(tournee, etat, ref, maintenant, parametres, journal)
+            if tournee["statut"] != "ouverte":
+                return
+            choix = planification.decider_depart(tournee, etat, ref, maintenant, parametres)
+            if choix == "reparer":
+                choix = "partir"
         if choix != "attendre":
             JOURNAL.debug("tournée %s (camion %s, %d demande(s)) : %s", tournee.get("id"), tournee.get("camion"),
                           len(tournee.get("demandes", [])), choix)
@@ -300,6 +311,51 @@ def reparer_tournee(tournee: dict, etat: dict, ref: dict, maintenant: datetime.d
     """
     motif = tournee.get("plan", {}).get("motif")
     retirees = planification.retirer_bloquantes(tournee, etat, ref, maintenant, parametres["couts"])
+    replacer(retirees, tournee, motif, etat, ref, maintenant, parametres, journal)
+
+
+def reaffecter_en_retard(tournee: dict, etat: dict, ref: dict, maintenant: datetime.datetime,
+                         parametres: dict, journal: dict) -> None:
+    """Retire d'une tournée qui va partir les demandes qu'elle ferait partir en retard, et les réaffecte.
+
+    Applique la règle R-DEL-03 : une demande acquittée qui ne peut plus partir
+    à temps *dans cette tournée* (par exemple un deuxième lieu de chargement
+    atteint trop tard après le rafraîchissement des temps de trajet) n'expire
+    pas d'office. Elle repasse par la recherche de plans de D-ACC
+    (:func:`decision.reaffecter`) : un autre camion, déjà sur place, peut
+    encore la prendre avant ``H_DEP``. Faute de plan, elle expire avec le
+    motif de D-ACC (REF-DELAI si ``H_DEP`` est passée).
+
+    :param tournee: Tournée ouverte, avec le plan calculé par :func:`planification.decider_depart`.
+    :param etat: État du moteur, modifié sur place.
+    :param ref: Référentiel.
+    :param maintenant: Heure réelle (ou simulée en rejeu).
+    :param parametres: ``couts``, ``seuil``, ``marge_h``.
+    :param journal: Journal de traçabilité.
+    """
+    retirees = planification.demandes_en_retard(tournee, etat)
+    for id_demande in retirees:
+        tournee["demandes"].remove(id_demande)
+    replacer(retirees, tournee, "DELAI", etat, ref, maintenant, parametres, journal)
+
+
+def replacer(retirees: list, tournee: dict, motif: str, etat: dict, ref: dict, maintenant: datetime.datetime,
+             parametres: dict, journal: dict) -> None:
+    """Réaffecte les demandes retirées d'une tournée ; annule la tournée si elle est vide (R-DEL-02, R-DEL-03).
+
+    Applique R-ROB-01 au niveau de chaque demande : une erreur pendant sa
+    réaffectation est signalée et la demande expire (REF-DONNEES) au lieu de
+    rester acceptée sans tournée.
+
+    :param retirees: Identifiants des demandes déjà retirées de ``tournee``.
+    :param tournee: Tournée quittée, modifiée sur place (``statut``).
+    :param motif: Échec du plan de la tournée quittée (``"GAMME"``, ``"CAPACITE"``, ``"TRAJET"``, ``"DELAI"``).
+    :param etat: État du moteur, modifié sur place.
+    :param ref: Référentiel.
+    :param maintenant: Heure réelle (ou simulée en rejeu).
+    :param parametres: ``couts``.
+    :param journal: Journal de traçabilité.
+    """
     if not tournee["demandes"]:
         tournee["statut"] = "annulee"
         etat["flotte"][tournee["camion"]]["tournee"] = None
@@ -511,7 +567,7 @@ def preparer(arguments: argparse.Namespace, debut: datetime.datetime) -> tuple:
     journaliser_fiches_ecartees(ecartees)
     if not flotte:
         JOURNAL.error("aucun camion NORTH exploitable dans %s : toutes les demandes seront refusées", os.path.abspath(fiches))
-    JOURNAL.info("coûts : %s ; seuil de départ θ = %.2f ; marge W = %.1f h projet",
+    JOURNAL.info("coûts : %s ; seuil de départ θ = %.2f ; marge W = %.2f h projet",
                  "Annexe 2" if couts["source"] != "defaut" else "taux par défaut", parametres["seuil"], parametres["marge_h"])
     (JOURNAL.info if prix["depuis_fichier"] else JOURNAL.warning)(
         "prix des carburants : %s (%s)", prix["source"], ", ".join("%s %.3f €" % (e, p) for e, p in sorted(prix["prix"].items())))

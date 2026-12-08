@@ -368,8 +368,8 @@ def deconnecter(archive: dict) -> None:
     for action in (connexion.rollback, connexion.close):
         try:
             action()
-        except Exception:  # connexion déjà perdue : rien d'autre à faire
-            pass
+        except Exception as erreur:  # connexion déjà perdue : rien d'autre à faire, mais on le note
+            JOURNAL.debug("%s impossible sur une connexion perdue : %r", action.__name__, erreur)
 
 
 def reprendre(archive: dict) -> set:

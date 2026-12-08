@@ -218,9 +218,11 @@ def rapport_table(options: argparse.Namespace, config: dict, requete: dict) -> d
     """Lignes d'une de nos tables pour ``/api/table``, avec le décompte du journal pour comparer.
 
     Pour les tables de commandes, ajoute le nombre de demandes NORTH décidées
-    et parties d'après le journal du moteur (tout le journal) : un écart avec
-    le nombre de lignes de la table montre des écritures en retard ou perdues
-    (le contrat ne compte une commande acceptée que si elle est dans la table).
+    et parties d'après le journal du moteur (lancement en cours), et la base
+    compte les lignes de ces mêmes commandes (``du_journal``) : un écart entre
+    les deux montre des écritures en retard ou perdues (le contrat ne compte une
+    commande acceptée que si elle est dans la table). Les lignes laissées par
+    les lancements précédents ne faussent donc pas la comparaison.
 
     :param options: Options de la ligne de commande.
     :param config: Configuration (``tables`` : lien de :func:`tables_direct.nouveau_lien`).
@@ -232,14 +234,16 @@ def rapport_table(options: argparse.Namespace, config: dict, requete: dict) -> d
     except ValueError:
         n = 50
     nom = requete.get("nom", "")
-    reponse = tables_direct.lire_table(config["tables"], nom, n)
-    reponse["journal"] = None
-    if nom in ("TRACABILITE_COMMANDE", "LOG_NORTH_ARCHIVAGE_COMMANDE"):
+    journal, ids = None, None
+    if nom in tables_direct.TABLES_COMMANDES:
         sources = audit.charger_sources(options.journal, options.demandes)
         maintenant, _ = heure_reference(sources, options.horloge)
-        statuts = [s for s in audit.statuts_demandes(sources["evenements"], sources["demandes"], maintenant).values()
-                   if not s["hors_perimetre"] and s["h_decision"] is not None]
-        reponse["journal"] = {"decidees": len(statuts), "parties": sum(1 for s in statuts if s["statut"] == "partie")}
+        statuts = {i: s for i, s in audit.statuts_demandes(sources["evenements"], sources["demandes"], maintenant).items()
+                   if not s["hors_perimetre"] and s["h_decision"] is not None}
+        ids = sorted(statuts)
+        journal = {"decidees": len(statuts), "parties": sum(1 for s in statuts.values() if s["statut"] == "partie")}
+    reponse = tables_direct.lire_table(config["tables"], nom, n, ids=ids)
+    reponse["journal"] = journal
     return reponse
 
 
@@ -327,7 +331,7 @@ def calculer_rapport(options: argparse.Namespace, config: dict, requete: dict) -
     except ValueError:
         duree = None
     rapport = audit.calculer(sources, maintenant, horloge, debut, duree, config["seuil"],
-                             config["cibles"], config["taux_horaire"], audit.charger_flotte(fichier_flotte(options)))
+                             config["cibles"], config["taux_horaire"], audit.charger_flotte(fichier_flotte(options), maintenant.date()))
     rapport["confidentiel"] = config["seuil"] is not None
     return rapport, sources, maintenant
 
@@ -399,7 +403,7 @@ def traiter_requete(ligne: str, options: argparse.Namespace, config: dict) -> by
     if url.path == "/api/carte":
         sources = audit.charger_sources(options.journal, options.demandes)
         maintenant, _ = heure_reference(sources, options.horloge)
-        corps = audit.carte_camions(audit.charger_flotte(fichier_flotte(options)), sources["evenements"], maintenant)
+        corps = audit.carte_camions(audit.charger_flotte(fichier_flotte(options), maintenant.date()), sources["evenements"], maintenant)
         return reponse_http("200 OK", "application/json; charset=utf-8", json.dumps(corps, ensure_ascii=False).encode("utf-8"))
     if url.path == "/api/sql":
         return reponse_http("200 OK", "application/json; charset=utf-8",
@@ -410,7 +414,7 @@ def traiter_requete(ligne: str, options: argparse.Namespace, config: dict) -> by
     if url.path == "/api/statuts.csv":
         _, sources, maintenant = calculer_rapport(options, config, requete)
         nom = "statuts_NORTH_%s.csv" % datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        return reponse_http("200 OK", "text/csv; charset=utf-8", audit.statuts_csv(sources, maintenant, audit.charger_flotte(fichier_flotte(options))).encode("utf-8"),
+        return reponse_http("200 OK", "text/csv; charset=utf-8", audit.statuts_csv(sources, maintenant, audit.charger_flotte(fichier_flotte(options), maintenant.date())).encode("utf-8"),
                             {"Content-Disposition": 'attachment; filename="%s"' % nom})
     return reponse_http("404 Not Found", "text/plain; charset=utf-8", b"introuvable")
 
