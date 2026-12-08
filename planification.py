@@ -480,7 +480,8 @@ def faire_partir(tournee: dict, etat: dict, ref: dict, maintenant: datetime.date
     comptent comme refusées dans le taux d'acceptation (R-KPI-TA). Les autres
     passent « parties » (événements ``DEPART``, ``TRONCON``, ``PARTIE``).
     Le camion est ensuite libre à la fin de la tournée, à son dernier lieu
-    (hypothèse C10).
+    (hypothèse C10) ; ses livraisons de cabotage ouvrent un délai de carence
+    (R-CAB-01, :func:`regles.noter_cabotage`).
 
     :param tournee: Tournée à faire partir.
     :param etat: État du moteur.
@@ -513,6 +514,8 @@ def faire_partir(tournee: dict, etat: dict, ref: dict, maintenant: datetime.date
     # non écrit ne peut pas laisser une tournée partie avec des demandes encore acceptées (R-ROB-08)
     tournee.update({"statut": "partie", "plan": plan})
     camion.update({"position": plan["lieu_fin"], "libre_a": plan["fin"], "conduite_jour": plan["conduite_jour"]})
+    # R-CAB-01 : début du délai de carence dans chaque pays de cabotage de la tournée
+    regles.noter_cabotage(camion, [etat["demandes"][i] for i in tournee["demandes"]], plan["suivi"], ref)
     for id_demande in tournee["demandes"]:
         suivi = plan["suivi"][id_demande]
         etat["demandes"][id_demande].update({"etat": "PARTIE", "gamme": suivi["gamme"], "h_depart": suivi["depart_controle"]})

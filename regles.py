@@ -187,6 +187,91 @@ def ptac_depasse_partout(demande: dict, flotte: dict) -> bool:
     return bool(flotte) and all(ptac_depasse(demande, camion) for camion in flotte.values())
 
 
+def pays(ref: dict, pk_lieu):
+    """Pays d'un lieu, d'après la colonne ``COUNTRY`` de ``LOCATIONS_NAMES``.
+
+    :param ref: Référentiel.
+    :param pk_lieu: Clé ``PK_LOCATIONS`` du lieu.
+    :type pk_lieu: int or str
+    :return: Nom du pays, ou ``None`` si le lieu ou son pays est inconnu.
+    :rtype: str or None
+    """
+    lieu = ref["lieux"].get(pk_lieu)
+    return (lieu.get("COUNTRY") or None) if lieu else None
+
+
+def pays_cabotage(demande: dict, camion: dict, ref: dict):
+    """Pays où la demande serait un transport de cabotage pour ce camion.
+
+    Applique la définition de la règle R-CAB-01 : la demande est chargée et
+    livrée dans un même pays, qui n'est pas celui du camion (pays de son
+    usine d'attache, hypothèse C14). Un pays inconnu ne permet pas de conclure :
+    la demande n'est alors pas comptée comme cabotage.
+
+    :param demande: Demande préparée (``pk_dep``, ``pk_arr``).
+    :param camion: Camion de la flotte (``usine``).
+    :param ref: Référentiel (pays des lieux).
+    :return: Pays du cabotage, ou ``None`` si ce n'en est pas un.
+    :rtype: str or None
+    """
+    depart, arrivee = pays(ref, demande["pk_dep"]), pays(ref, demande["pk_arr"])
+    attache = pays(ref, camion.get("usine"))
+    if depart is None or attache is None or depart != arrivee or depart == attache:
+        return None
+    return depart
+
+
+def cabotage_interdit(demande: dict, camion: dict, ref: dict, debut: datetime.datetime) -> bool:
+    """Dit si le délai de carence du cabotage empêche ce camion de prendre la demande.
+
+    Applique la règle R-CAB-01 (table D-CAB) : si la demande est un cabotage
+    pour ce camion dans un pays où il a déjà fait un cabotage, il ne peut pas
+    la prendre avant :data:`hypotheses.CARENCE_CABOTAGE_H` heures projet après
+    sa dernière livraison de cabotage dans ce pays (``camion["cabotage"]``,
+    mis à jour au départ par :func:`noter_cabotage`). Le contrôle est fait à la
+    première mise en route possible du camion : un départ réel plus tardif ne
+    peut que l'assouplir.
+
+    :param demande: Demande préparée.
+    :param camion: Camion de la flotte.
+    :param ref: Référentiel.
+    :param debut: Heure réelle à laquelle le camion peut se mettre en route.
+    :return: ``True`` si le camion ne doit pas servir cette demande.
+    """
+    if not hypotheses.CABOTAGE_ACTIF:
+        return False
+    pays_c = pays_cabotage(demande, camion, ref)
+    fin = camion.get("cabotage", {}).get(pays_c) if pays_c else None
+    # 1 heure projet = 1 minute réelle
+    return fin is not None and debut < fin + datetime.timedelta(minutes=hypotheses.CARENCE_CABOTAGE_H)
+
+
+def noter_cabotage(camion: dict, demandes: list, suivi: dict, ref: dict) -> list:
+    """Note, au départ d'une tournée, les livraisons de cabotage du camion.
+
+    Applique la règle R-CAB-01 : pour chaque pays de cabotage, garde la
+    dernière heure de livraison (début du délai de carence). Les cabotages
+    sont notés même si :data:`hypotheses.CABOTAGE_ACTIF` est faux.
+
+    :param camion: Camion qui part, modifié sur place (``camion["cabotage"]`` : ``{pays: datetime}``).
+    :param demandes: Demandes de la tournée.
+    :param suivi: ``plan["suivi"]`` de la tournée (``arrivee`` de chaque demande, heure réelle).
+    :param ref: Référentiel.
+    :return: Pays où le camion a fait un cabotage pendant cette tournée.
+    """
+    notes = camion.setdefault("cabotage", {})
+    pays_notes = []
+    for demande in demandes:
+        pays_c = pays_cabotage(demande, camion, ref)
+        arrivee = suivi.get(demande["id"], {}).get("arrivee")
+        if pays_c is None or arrivee is None:
+            continue
+        notes[pays_c] = max(notes.get(pays_c, arrivee), arrivee)
+        if pays_c not in pays_notes:
+            pays_notes.append(pays_c)
+    return pays_notes
+
+
 def verifier_frigo(demande: dict, camion: dict) -> bool:
     """Dit si le camion convient à la nature (frais ou sec) de la demande.
 

@@ -340,6 +340,28 @@ class TestEtatFlotte(MoteurTest):
                              self.journal)
         self.assertEqual(relance["demandes"]["D2"]["etat"], "REFUSEE")
 
+    def test_carence_cabotage_gardee(self) -> None:
+        """R-CAB-01 : la carence de cabotage d'un camion survit au redémarrage (96 minutes réelles > un arrêt)."""
+        fin = T0 + datetime.timedelta(minutes=2)
+        self.etat["flotte"]["F1"]["cabotage"] = {"Pays-Bas": fin}
+        moteur.garder_flotte(self.etat, self.chemin, T0, {})
+        relance = {"flotte": {"F1": camion_test("F1")}, "messages": {}}
+        moteur.reprendre_flotte(relance, self.ref, self.chemin, T0 + datetime.timedelta(minutes=1))
+        self.assertEqual(relance["flotte"]["F1"]["cabotage"], {"Pays-Bas": fin})
+
+    def test_etat_sans_cabotage_relu(self) -> None:
+        """Un fichier écrit avant R-CAB-01 (sans clé ``cabotage``) est repris, sans carence en cours."""
+        moteur.garder_flotte(self.etat, self.chemin, T0, {})
+        with open(self.chemin, encoding="utf-8") as fichier:
+            sauvegarde = json.load(fichier)
+        for valeurs in sauvegarde["camions"].values():
+            del valeurs["cabotage"]
+        with open(self.chemin, "w", encoding="utf-8") as fichier:
+            json.dump(sauvegarde, fichier)
+        relance = {"flotte": {"F1": camion_test("F1")}, "messages": {}}
+        moteur.reprendre_flotte(relance, self.ref, self.chemin, T0 + datetime.timedelta(minutes=1))
+        self.assertEqual(relance["flotte"]["F1"]["cabotage"], {})
+
     def test_etat_d_un_autre_jour_ignore(self) -> None:
         """Un fichier de la veille est ignoré : les fiches sont régénérées chaque jour réel."""
         moteur.garder_flotte(self.etat, self.chemin, T0 - datetime.timedelta(days=1), {})

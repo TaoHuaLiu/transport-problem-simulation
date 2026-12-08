@@ -385,6 +385,126 @@ def moteur_decider_tournee(tournee: dict, etat: dict, ref: dict, parametres: dic
     moteur.decider_tournee(tournee, etat, ref, T0, parametres, journal)
 
 
+class TestCabotage(unittest.TestCase):
+    """Table D-CAB (R-CAB-01) : délai de carence du cabotage, une méthode par ligne.
+
+    Rotterdam (Pays-Bas) est ajouté au référentiel : Amsterdam → Rotterdam est
+    un transport national néerlandais, donc un cabotage pour un camion de
+    Dusseldorf (Allemagne) et pas pour un camion d'Amsterdam.
+    """
+
+    def setUp(self) -> None:
+        """Prépare le référentiel avec Rotterdam et un frigo de Dusseldorf libre à Amsterdam."""
+        self.ref = referentiel_test()
+        self.ref["lieux"][14] = {"NAME": "Rotterdam", "COUNTRY": "Pays-Bas"}
+        self.ref["trajets"].update({(1, 14): 1.5, (14, 14): 1.0})
+        referentiels.construire_index(self.ref)
+        self.etat = {"flotte": {"D1": self.camion_allemand("D1")}, "tournees": {}, "demandes": {}, "compteur": 0}
+        self.parametres = {"couts": COUTS, "seuil": 0.6, "marge_h": 1.0}
+        self.journal = tracabilite.ouvrir_journal(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "_build", "tests"), T0, "_test")
+
+    @staticmethod
+    def camion_allemand(immat: str, fin_cabotage_h: float = None) -> dict:
+        """Frigo rattaché à Dusseldorf, libre à Amsterdam, avec ou sans cabotage récent aux Pays-Bas.
+
+        :param immat: Immatriculation.
+        :param fin_cabotage_h: Dernière livraison de cabotage aux Pays-Bas, en heures projet après :data:`T0`
+            (négatif : dans le passé), ou ``None``.
+        :return: Camion au format de :mod:`flotte`.
+        """
+        camion = dict(camion_test(immat), usine=6, cabotage={})
+        if fin_cabotage_h is not None:
+            camion["cabotage"]["Pays-Bas"] = T0 + datetime.timedelta(minutes=fin_cabotage_h)
+        return camion
+
+    def decider(self, demande: dict) -> str:
+        """Applique D-ACC à une demande, à l'heure :data:`T0`.
+
+        :param demande: Demande préparée.
+        :return: ``"ignorer"``, ``"refuser"`` ou ``"accepter"``.
+        """
+        return decision.traiter_demande(demande, self.etat, self.ref, T0, self.parametres, self.journal)
+
+    def nationale(self, id_demande: str = "C1") -> dict:
+        """Export frais Amsterdam → Rotterdam (transport national néerlandais).
+
+        :param id_demande: Identifiant.
+        :return: Demande préparée.
+        """
+        return demande_test(self.ref, id_demande=id_demande, loc_arr="Rotterdam")
+
+    def test_ligne_1_pas_un_cabotage_international(self) -> None:
+        """D-CAB ligne 1 : Amsterdam → Paris est international, la carence aux Pays-Bas ne compte pas."""
+        self.etat["flotte"]["D1"] = self.camion_allemand("D1", fin_cabotage_h=-10.0)
+        demande = demande_test(self.ref)
+        self.assertIsNone(regles.pays_cabotage(demande, self.etat["flotte"]["D1"], self.ref))
+        self.assertEqual(self.decider(demande), "accepter")
+
+    def test_ligne_1_pas_un_cabotage_camion_du_pays(self) -> None:
+        """D-CAB ligne 1 : Amsterdam → Rotterdam par un camion d'Amsterdam n'est pas un cabotage."""
+        self.etat["flotte"] = {"F1": dict(camion_test("F1"), cabotage={"Pays-Bas": T0})}
+        demande = self.nationale()
+        self.assertIsNone(regles.pays_cabotage(demande, self.etat["flotte"]["F1"], self.ref))
+        self.assertEqual(self.decider(demande), "accepter")
+
+    def test_ligne_2_premier_cabotage(self) -> None:
+        """D-CAB ligne 2 : premier cabotage aux Pays-Bas → accepté ; au départ, la carence commence à la livraison."""
+        demande = self.nationale()
+        self.assertEqual(regles.pays_cabotage(demande, self.etat["flotte"]["D1"], self.ref), "Pays-Bas")
+        self.assertEqual(self.decider(demande), "accepter")
+        tournee = self.etat["tournees"][demande["tournee"]]
+        planification.faire_partir(tournee, self.etat, self.ref, T0, COUTS, self.journal)
+        arrivee = tournee["plan"]["suivi"]["C1"]["arrivee"]
+        self.assertEqual(self.etat["flotte"]["D1"]["cabotage"], {"Pays-Bas": arrivee})
+
+    def test_ligne_3_carence_en_cours(self) -> None:
+        """D-CAB ligne 3 : cabotage livré il y a 10 h projet (< 96 h) → le camion n'est pas candidat, REF-FRIGO."""
+        self.etat["flotte"]["D1"] = self.camion_allemand("D1", fin_cabotage_h=-10.0)
+        demande = self.nationale()
+        self.assertEqual(self.decider(demande), "refuser")
+        self.assertEqual(demande["motif"], "REF-FRIGO")
+
+    def test_ligne_3_autre_camion_de_meme_signature(self) -> None:
+        """D-CAB ligne 3 : un camion identique sans carence est pris à la place de celui en carence."""
+        self.etat["flotte"] = {"D1": self.camion_allemand("D1", fin_cabotage_h=-10.0), "D2": self.camion_allemand("D2")}
+        demande = self.nationale()
+        self.assertEqual(self.decider(demande), "accepter")
+        self.assertEqual(self.etat["tournees"][demande["tournee"]]["camion"], "D2")
+
+    def test_ligne_3_pas_dans_une_tournee_ouverte(self) -> None:
+        """D-CAB ligne 3 : la demande nationale ne rejoint pas la tournée ouverte d'un camion en carence."""
+        self.etat["flotte"]["D1"] = self.camion_allemand("D1", fin_cabotage_h=-10.0)
+        self.assertEqual(self.decider(demande_test(self.ref)), "accepter")
+        candidats, _ = decision.chercher_plans(self.nationale("C2"), self.etat, self.ref, T0, COUTS, list(self.etat["flotte"].values()))
+        self.assertEqual(candidats, [])
+
+    def test_ligne_4_carence_terminee(self) -> None:
+        """D-CAB ligne 4 : cabotage livré il y a 96 h projet (96 minutes réelles) → accepté."""
+        self.etat["flotte"]["D1"] = self.camion_allemand("D1", fin_cabotage_h=-hypotheses.CARENCE_CABOTAGE_H)
+        self.assertEqual(self.decider(self.nationale()), "accepter")
+
+    def test_ligne_4_carence_dans_un_autre_pays(self) -> None:
+        """D-CAB ligne 4 : une carence en Belgique n'empêche pas un cabotage aux Pays-Bas."""
+        camion = self.camion_allemand("D1")
+        camion["cabotage"]["Belgique"] = T0
+        self.etat["flotte"]["D1"] = camion
+        self.assertEqual(self.decider(self.nationale()), "accepter")
+
+    def test_controle_desactive(self) -> None:
+        """``CABOTAGE_ACTIF = False`` : carence en cours, la demande est acceptée quand même."""
+        self.etat["flotte"]["D1"] = self.camion_allemand("D1", fin_cabotage_h=-10.0)
+        ancien, hypotheses.CABOTAGE_ACTIF = hypotheses.CABOTAGE_ACTIF, False
+        try:
+            self.assertEqual(self.decider(self.nationale()), "accepter")
+        finally:
+            hypotheses.CABOTAGE_ACTIF = ancien
+
+    def test_pays_inconnu(self) -> None:
+        """Un lieu sans pays ne permet pas de conclure : pas de cabotage."""
+        self.ref["lieux"][14]["COUNTRY"] = ""
+        self.assertIsNone(regles.pays_cabotage(self.nationale(), self.etat["flotte"]["D1"], self.ref))
+
+
 class TestDeclassementSpec(unittest.TestCase):
     """Règle R-SPEC-02 : une SPEC non tenue abaisse la gamme."""
 

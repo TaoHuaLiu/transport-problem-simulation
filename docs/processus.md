@@ -80,6 +80,18 @@ Implémentée par `planification.decider_depart()`, évaluée à chaque tick pou
 
 θ et W sont des paramètres de politique réglés par rejeu (`hypotheses.SEUIL_DEPART_DEFAUT`, `hypotheses.MARGE_DEPART_H`, options `--seuil` et `--marge`). W est en heures projet.
 
+### 2.2b Table D-CAB : un camion peut-il prendre la demande (cabotage) ?
+
+Règle R-CAB-01, appliquée à chaque camion avant d'évaluer son plan (lignes 5 à 9 de D-ACC). Implémentée par `regles.pays_cabotage()` et `regles.cabotage_interdit()`, appelées par `decision.chercher_plans()` ; la carence commence au départ de la tournée (`regles.noter_cabotage()` dans `planification.faire_partir()`). Tests `tests/test_decision.py` (`TestCabotage`). Durées en heures projet, mesurées à la première mise en route possible du camion.
+
+| # | Demande chargée et livrée dans un même pays ? | Ce pays est-il celui du camion ? | Dernier cabotage du camion dans ce pays | Décision |
+|---|---|---|---|---|
+| 1 | non (international), ou pays inconnu | – | – | Pas un cabotage : camion candidat |
+| 1 | oui | oui | – | Pas un cabotage : camion candidat |
+| 2 | oui | non | aucun | Premier cabotage : camion candidat ; la carence démarre à la livraison |
+| 3 | oui | non | livré il y a moins de 96 h projet | Camion écarté (ni nouvelle tournée, ni tournée ouverte) |
+| 4 | oui | non | livré il y a 96 h projet ou plus (ou carence dans un autre pays seulement) | Camion candidat ; la carence redémarre à la livraison |
+
 ### 2.3 Machine à états de la demande
 
 Valeurs du champ `etat` de la demande. Chaque transition, sauf l'ignorance, écrit une ligne du journal (nom de l'événement entre parenthèses).
@@ -168,7 +180,7 @@ stateDiagram-v2
 | R-OPT-04 | Limiter le détour imposé aux demandes déjà à bord. | Note d'équipe | — | Par les seuils de gamme seulement | — |
 | R-OPT-05 | Préférer une commande qui permet un retour chargé. | Note d'équipe | — | Non codée | — |
 | R-ARB-01 | Ne pas bloquer une commande plus rentable. | Note d'équipe | — | Non codée | — |
-| R-CAB-01 | Cabotage et délai de carence. | Sujet, Annexe 1 | — | Non codée (l'Annexe 1 dit qu'EURO-TransFRET change déjà la liste des camions) | — |
+| R-CAB-01 | Cabotage et délai de carence (table D-CAB). Une demande chargée et livrée dans un même pays qui n'est pas celui du camion (pays de son usine d'attache, hypothèse C14) est un cabotage. Après un cabotage dans un pays, le camion n'en fait pas d'autre dans ce pays avant `hypotheses.CARENCE_CABOTAGE_H` = 96 h projet (4 jours = 96 minutes réelles) après sa dernière livraison de cabotage dans ce pays ; plusieurs demandes de cabotage d'une même tournée comptent pour une opération. Un camion en carence n'est candidat ni pour une nouvelle tournée ni pour une tournée ouverte ; faute d'autre camion, le motif est celui de D-ACC ligne 5 (REF-FRIGO / REF-CAMION). La carence est gardée au redémarrage (R-ROB-07). `hypotheses.CABOTAGE_ACTIF` désactive le contrôle. | Annexe 1 p. 26 (« Délai de carence de 4 jours pour le cabotage », art. L3421-1 à L3421-10) | REF-FRIGO / REF-CAMION | Annexe 1 ; lecture retenue par l'équipe (08/12/2026) | Camion de Dusseldorf, Amsterdam → Rotterdam livré il y a 10 h projet ; nouvelle demande Amsterdam → Rotterdam → ce camion n'est pas candidat ; Amsterdam → Paris → candidat. Rejeu 2 h réel, 3 000 camions (`_build/rejeu-cabotage/`) : 4 → 0 violation de la carence (`6 - Data/verifier_cabotage.py`), TA 87,7 → 86,9 %, TR 66,0 → 65,8 %. |
 
 Hypothèse de planification **H-PLA-01** : un camion réutilisé après une tournée part de là où il a fini ; pour un import, c'est ce départ-là qui est comparé à `H_DEP`. Les valeurs que le sujet ne fixe pas portent un identifiant de question (A1 à E18) dans `1 - DEV/hypotheses.py`.
 
@@ -222,6 +234,7 @@ Jamais produits : 1 GEOGRAPHIE (nous n'écrivons que nos commandes, R-CTL-01) et
 | TA | Taux d'acceptation (R-KPI-TA). Refusées et expirées comptent contre. | `tracabilite.calculer_kpi()`, `audit.calculer()` |
 | TR | Taux de remplissage du contrat (R-KPI-TR). | idem |
 | Gamme | Haute, médiane ou basse (R-GAM, R-SPEC-02). | `suivi["gamme"]`, `demande["gamme"]` |
+| Cabotage | Demande chargée et livrée dans un même pays qui n'est pas celui du camion (pays de son usine d'attache) ; suivie d'une carence de 96 h projet dans ce pays (R-CAB-01, D-CAB). | `regles.pays_cabotage()`, `camion["cabotage"]` |
 | Prix de la prestation | Prix facturé pour une demande partie (`methode-contrat.md` §3). | `planification.prix_prestation()`, `COUT_PREST` |
 | Journal | Fichier `evenements_*.csv` : une ligne par ACQUITTEMENT, REFUS, REAFFECTATION, DEPART, TRONCON, PARTIE, EXPIRATION. Source de référence. | `tracabilite.noter()` |
 | Archivage | Reflet du journal dans nos tables `LOG_NORTH_CAMION`, `LOG_NORTH_TRAJET`, `LOG_NORTH_ARCHIVAGE_COMMANDE`. | `archivage.synchroniser()` |
@@ -254,6 +267,7 @@ classDiagram
     frigo
     usine, position, libre_a
     conduite_jour
+    cabotage
   }
   class Tournee {
     id

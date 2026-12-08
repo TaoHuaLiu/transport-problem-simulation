@@ -83,6 +83,18 @@ VITESSE_TRAJET_LONG_KMH = 74.9    # trajets > 7 h
 #: (C9, au démarrage chaque camion est libre à son usine : :func:`flotte.charger_flotte`.)
 RETOUR_A_L_USINE = False
 
+#: C14 / R-CAB-01 : délai de carence du cabotage (Annexe 1, p. 26 : « Délai de carence de 4 jours
+#: pour le cabotage », art. L3421-1 à L3421-10). Cabotage = demande chargée et livrée dans un même
+#: pays qui n'est pas celui du camion ; pays du camion = pays de son usine d'attache (les fiches
+#: n'ont pas de pays d'immatriculation). Lecture retenue : après un cabotage dans un pays, le camion
+#: n'en fait pas d'autre dans ce pays avant la fin de la carence, comptée depuis sa dernière
+#: livraison de cabotage dans ce pays. Plusieurs demandes de cabotage d'une même tournée comptent
+#: pour une seule opération. ``False`` désactive le contrôle (les cabotages restent notés).
+CABOTAGE_ACTIF = True
+
+#: Carence du cabotage, en heures projet : 4 jours = 96 h projet = 96 minutes réelles.
+CARENCE_CABOTAGE_H = 4 * 24.0
+
 #: C13 : une tournée peut-elle charger dans deux lieux différents ? Oui depuis le 2026-11-16 :
 #: tous les chargements, puis toutes les livraisons (:func:`planification.ordonner_arrets`).
 #: Le TR reste mesuré au départ du premier lieu de chargement (R-KPI-TR).

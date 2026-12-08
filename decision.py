@@ -5,9 +5,9 @@ Pour chaque demande reçue, :func:`traiter_demande` parcourt la table D-ACC
 le meilleur plan : l'insérer dans une tournée ouverte ou ouvrir une tournée
 avec un camion libre.
 
-Règles non couvertes à ce stade : R-ARB-01 (ne pas bloquer une commande
-plus rentable : demande de connaître les demandes futures) et R-CAB-01
-(cabotage, question C14).
+Un camion encore en carence de cabotage dans le pays de la demande n'est pas
+candidat (R-CAB-01, table D-CAB). Règle non couverte à ce stade : R-ARB-01
+(ne pas bloquer une commande plus rentable : demande de connaître les demandes futures).
 """
 
 import datetime
@@ -137,6 +137,9 @@ def chercher_plans(demande: dict, etat: dict, ref: dict, maintenant: datetime.da
         if tournee["statut"] != "ouverte" or tournee["id"] == exclure or not compatible(tournee, demande, etat, ref):
             continue
         camion = flotte[tournee["camion"]]
+        # R-CAB-01 : délai de carence du cabotage, vérifié à la mise en route possible du camion
+        if regles.cabotage_interdit(demande, camion, ref, max(maintenant, camion["libre_a"])):
+            continue
         a_bord = [etat["demandes"][i] for i in tournee["demandes"]]
         debut = max(maintenant, camion["libre_a"])
         plan = planification.evaluer_avec_motif(ref, camion, a_bord + [demande], debut, maintenant, couts)
@@ -150,7 +153,11 @@ def chercher_plans(demande: dict, etat: dict, ref: dict, maintenant: datetime.da
     # b) Nouvelle tournée : un plan par groupe de camions interchangeables
     vus = set()
     for camion in conformes:
-        if camion["tournee"] is not None or not regles.verifier_frigo(demande, camion) or signature(camion) in vus:
+        # Le filtre du cabotage (R-CAB-01) passe avant la signature : deux camions de même
+        # signature peuvent avoir des carences différentes
+        if camion["tournee"] is not None or not regles.verifier_frigo(demande, camion) \
+                or regles.cabotage_interdit(demande, camion, ref, max(maintenant, camion["libre_a"])) \
+                or signature(camion) in vus:
             continue
         vus.add(signature(camion))
         plan = planification.evaluer_avec_motif(ref, camion, [demande], max(maintenant, camion["libre_a"]), maintenant, couts)
