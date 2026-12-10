@@ -159,6 +159,21 @@ class TestDACC(unittest.TestCase):
         suivi = self.etat["tournees"][demande["tournee"]]["plan"]["suivi"][demande["id"]]
         self.assertEqual(suivi["depart_controle"], suivi["depart"])
 
+    def test_export_apres_import_part_avec_le_camion(self) -> None:
+        """R-DEL-01 (export) : un export chargé à l'usine où le camion livre aussi un import part
+        quand le camion quitte l'usine, donc après la livraison de l'import (cas des runs VM du 2026-12-08)."""
+        importation = demande_test(self.ref, "I1", loc_dep="Anvers", loc_arr="Amsterdam", type_mat="MP Frais",
+                                   h_dep_h=30.0, type_mvt="Import", type_dep="PORT", type_arr="USINE")
+        export = demande_test(self.ref, "E1", loc_dep="Amsterdam", loc_arr="Paris", h_dep_h=40.0)
+        plan = planification.evaluer_plan(self.ref, camion_test("F1"), [importation, export], T0, T0, COUTS)
+        self.assertTrue(plan["ok"], plan["motif"])
+        sortie = [tr for tr in plan["troncons"] if tr["de"] == 1 and tr["a"] == 13][0]
+        suivi = plan["suivi"]["E1"]
+        self.assertEqual(suivi["depart_controle"], sortie["debut"])
+        self.assertEqual(suivi["depart"], sortie["debut"])
+        self.assertGreaterEqual(suivi["depart"], plan["suivi"]["I1"]["arrivee"])
+        self.assertAlmostEqual(plan["marge_h"], planification.vers_heures(export["h_dep"] - sortie["debut"]))
+
     def test_spec_non_tenue_acceptee(self) -> None:
         """R-SPEC-02, SPEC non bloquante : aucune couleur Violet → la demande est acceptée quand même."""
         ancien, hypotheses.SPEC_BLOQUANTE = hypotheses.SPEC_BLOQUANTE, False

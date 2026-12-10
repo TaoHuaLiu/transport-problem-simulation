@@ -11,7 +11,8 @@ lieu de livraison le plus proche. Il ne rentre à son usine d'attache que si
 2026-10-21).
 
 Heure limite (R-DEL-01) : pour un export, le camion quitte ``LOC_DEP`` chargé
-au plus tard à ``H_DEP`` ; pour un import depuis un port, il quitte l'usine à
+au plus tard à ``H_DEP`` (il part après tous ses arrêts à ce lieu, livraison
+d'un import comprise) ; pour un import depuis un port, il quitte l'usine à
 vide vers le port au plus tard à ``H_DEP``.
 
 Hypothèses (non tirées du sujet) :
@@ -284,6 +285,9 @@ def evaluer_plan(ref: dict, camion: dict, demandes: list, debut: datetime.dateti
     t, lieu, type_lieu = debut, camion["position"], "USINE"
     a_bord, energie, arrets = [], 0.0, ordonner_arrets(ref, demandes)
     plancher_max = 0.0
+    # Exports chargés ici, qui ne partent qu'avec le camion (R-DEL-01) : après les autres
+    # arrêts au même lieu, comme la livraison d'un import à cette usine
+    sur_place = []
     etapes = arrets + ([("R", camion["usine"], "USINE", [])] if hypotheses.RETOUR_A_L_USINE else [])
     for numero, (sens, cible, type_cible, groupe) in enumerate(etapes):
         # Instant où le camion se met en route vers cette étape (départ à vide vers le port pour un import)
@@ -297,6 +301,11 @@ def evaluer_plan(ref: dict, camion: dict, demandes: list, debut: datetime.dateti
                 plan["motif"] = "TRAJET"
                 return plan
         if route > 0:
+            # R-DEL-01 : les exports chargés au lieu quitté partent maintenant, avec le camion
+            for demande in sur_place:
+                plan["suivi"][demande["id"]].update({"depart": t, "depart_controle": t})
+                plan["marge_h"] = min(plan["marge_h"], vers_heures(demande["h_dep"] - t))
+            sur_place = []
             ecoule = conduire(route, conduite, regles_conducteur)
             remplissage = regles.taux_remplissage(a_bord, camion["PTAC"], ref) or 0.0
             plancher_max = max(plancher_max, regles.equivalent_plancher(a_bord, camion["PTAC"], ref) or 0.0)
@@ -317,6 +326,8 @@ def evaluer_plan(ref: dict, camion: dict, demandes: list, debut: datetime.dateti
                 controle = en_route if est_import_port(demande) else t
                 plan["suivi"][demande["id"]].update({"depart": t, "depart_controle": controle, "arret_c": numero})
                 plan["marge_h"] = min(plan["marge_h"], vers_heures(demande["h_dep"] - controle))
+                if not est_import_port(demande):
+                    sur_place.append(demande)
         else:
             for demande in groupe:
                 a_bord.remove(demande)
