@@ -21,15 +21,15 @@ Ce dossier est `4 - Spécifications et code/1 - DEV/` du projet (copie publique 
 | `hypotheses.py` | Toutes les valeurs que le sujet ne fixe pas, avec leur question ouverte (A1–E18) ; lecture des données confidentielles (Annexe 2) | — |
 | `carburants.py` | Lit les prix des carburants sur l'API du sujet et écrit `../donnees/prix_carburants.json` ; appelé toutes les 24 min par le moteur en direct (fil à part), ou à la main (`--boucle`) | R-PRIX-01 |
 | `referentiels.py` | Tables de la base (copie JSON par `--export`) ou référentiel d'exemple (`--exemple`) ; durées, attente au port, capacités | R-VAL-01, R-DEL-01, R-CAP-01, R-FLO-01 |
-| `regles.py` | Contraintes dures : périmètre, validité, SPEC, frigo, plancher, carence du cabotage ; taux de remplissage par surface | R-PER-01/02, R-VAL-01/02, R-SPEC-01/02, R-FRA-01/02, R-CAP-01, R-CAB-01, R-KPI-TR |
+| `regles.py` | Contraintes dures : périmètre, validité, SPEC, frigo, plancher, carence du cabotage ; taux de remplissage par surface | R-PER-01/02, R-VAL-01/02, R-SPEC-01/02/03, R-FRA-01/02, R-CAP-01, R-CAB-01, R-KPI-TR |
 | `flotte.py` | Fiches camion → flotte NORTH (position, disponibilité, conduite, carence de cabotage) ; état gardé d'un lancement à l'autre | R-FLO-01, R-ROB-07, R-CAB-01 |
-| `planification.py` | Plan d'une tournée (chargements puis livraisons), pauses, gamme, coût, prix ; table D-DEPART | D-DEPART, R-RENT-01, R-DEL-01, R-CON-01, R-CAP-01, R-DUR-01, R-GAM, R-SPEC-02, R-OPT-01/03 |
-| `decision.py` | Table D-ACC : ignorer, refuser ou accepter dans le meilleur plan ; camions en carence de cabotage écartés (D-CAB) | D-ACC, D-CAB, R-OPT-01/02/03 |
+| `planification.py` | Plan d'une tournée (chargements puis livraisons), pauses, gamme, coût, prix ; table D-DEPART | D-DEPART, R-RENT-01, R-DEL-01/02/03, R-CON-01, R-CAP-01, R-DUR-01, R-GAM, R-SPEC-02, R-FRA-02, R-OPT-01/03/04 |
+| `decision.py` | Table D-ACC : ignorer, refuser ou accepter dans le meilleur plan ; camions en carence de cabotage écartés (D-CAB) | D-ACC, D-CAB, R-OPT-01/02/03, R-SPEC-03, R-ARB-01, R-DEL-02 |
 | `tracabilite.py` | Journal CSV des événements (jamais d'exception : lignes gardées et réécrites si le fichier est en panne) ; calcul de TA et TR (surface au sol) | R-KPI-TA, R-KPI-TR, R-ROB-08 |
 | `archivage.py` | Écrit l'état du moteur dans `LOG_NORTH_CAMION`, `LOG_NORTH_TRAJET`, `LOG_NORTH_ARCHIVAGE_COMMANDE` (`../3 - Documentation/tables-nord.sql`) ; `--etat` pour compter les lignes, `--reinitialiser` pour les vider (moteur arrêté, sauvegarde JSON avant) | R-SPEC-02, R-DEL-01, R-GAM, R-KPI-TR |
 | `tracabilite_controle.py` | Remplit les tables du Contrôle `TRACABILITE_COMMANDE` et `TRACABILITE_TRAJET` pour nos commandes (code de refus D-JUSTIF dans `JUSTIF_REFUS`) ; `--verifier` (schéma) et `--etat` (nos lignes), en lecture seule | R-CTL-01, D-JUSTIF, R-ROB-02 |
 | `verifier_donnees.py` | Contrôle le **contenu** des cinq tables écrites (nos `LOG_NORTH_*`, nos lignes `TRACABILITE_*`) : valeurs autorisées, règles métier, cohérence entre tables, et avec `--demandes` fidélité au flux ERP ; `ERREUR` (code de sortie 1) ou `ALERTE` ; `--sauver`/`--depuis` pour un instantané JSON contrôlable hors VLAN ; lecture seule | R-DEL-01, R-CAP-01, R-FRA-01/02, R-KPI-TR, R-CTL-01, D-JUSTIF, R-ROB-07 |
-| `moteur.py` | Boucle principale, en rejeu (horloge simulée) ou en direct ; enchaîne D-ACC puis D-DEPART, chaque demande et chaque tournée protégée ; relit fiches camion et prix toutes les 30 min (R-FLO-02, R-PRIX-01) | R-ROB-01/02/03/07/08 |
+| `moteur.py` | Boucle principale, en rejeu (horloge simulée) ou en direct ; enchaîne D-ACC puis D-DEPART, chaque demande et chaque tournée protégée ; relit fiches camion et prix toutes les 30 min (R-FLO-02, R-PRIX-01) ; demande en retard réaffectée avant le départ | R-ROB-01/02/03/07/08, R-DEL-02/03 |
 | `audit.py` | Recalcule les indicateurs d'audit depuis le journal et les demandes reçues, sans passer par l'état du moteur ; contrôles de traçabilité | R-KPI-TA, R-KPI-TR, R-PER-01/02 |
 | `tableau_bord.py` | Serveur web local (sockets) du tableau de bord d'audit ; rapport JSON ponctuel (`--instantane`) | — |
 | `nord.sh` | Lancement sur la VM : démarrer, arrêter, état, surveillance des trois processus ; `audit` = production | R-ROB-05 |
@@ -48,7 +48,7 @@ Les identifiants `R-…`, `D-…` et `REF-…` renvoient au catalogue `../3 - Do
 
 ## Documentation
 
-Documentation en cinq couches (`../3 - Documentation/standard-documentation.md`) ; les fichiers Markdown et les deux pages web suivent le code (état au 20/11/2026). Sur le dépôt GitHub, `processus.md` et `tracabilite.md` sont copiés dans `docs/`.
+Documentation en cinq couches (`../3 - Documentation/standard-documentation.md`) ; les fichiers Markdown et les deux pages web suivent le code (état au 10/12/2026). Sur le dépôt GitHub, `processus.md` et `tracabilite.md` sont copiés dans `docs/`.
 
 | Document | Contenu |
 |---|---|
@@ -284,7 +284,7 @@ Les noms de villes sont recopiés tels qu'envoyés (sans accents dans l'échanti
 - `TRACABILITE_COMMANDE` : une ligne par commande NORTH décidée, tenue à jour ; lieux en nom (comme l'ERP), `SPEC` en JSON, `ID_ENTRE` = `N1`, `N2`, `N3`… (lettre de la zone puis numéro de la commande chez nous, dans l'ordre d'écriture, repris après un redémarrage), `STATUT` = `ACCEPTEE` ou `REFUSEE` seulement (une commande partie reste `ACCEPTEE`, une acceptée expirée avant son départ devient `REFUSEE` code 4), `H_DEP_R` = heure réelle de départ (celle comparée à `H_DEP`), `JUSTIF_REFUS` = code 1 à 8 du Contrôle d'après la table D-JUSTIF (`processus.md` §2.7), en attendant le tableur commun annoncé ;
 - `TRACABILITE_TRAJET` : une ligne par commande partie : immatriculation, `TYPE_CAMI` (`FRAIS`/`SEC`), `CAPA_CAMI` (PTAC sans espace, ex. `19t`, format confirmé), `COUT_PRESTA` (prix facturé, avec l'Annexe 2 seulement), SPEC tenues, `TAUX_REMPLI` du trajet (en %).
 
-Chaque ligne est écrite par un `UPDATE` limité à notre ligne (même `ID_COMMANDE` et même `ID_ENTRE` `N…`), puis un `INSERT` s'il n'y avait rien : les tables n'ont pas besoin de contrainte d'unicité, et une ligne d'un autre groupe n'est jamais modifiée. Après un redémarrage, nos commandes laissées acceptées sans `H_DEP_R` passent `REFUSEE` (code 4), nos lignes existantes ne sont pas réécrites et la numérotation reprend après le plus grand `N…`. Base en panne ou tables absentes : le moteur continue et réessaie à chaque tick. Les valeurs non fixées par la spécification (libellés de `TYPE_CAMI`, `CAPA_CAMI` = PTAC, `TAUX_REMPLI` en %) sont dans `hypotheses.py` (question A1) : à confirmer avec le Contrôle.
+Chaque ligne est écrite par un `UPDATE` limité à notre ligne (même `ID_COMMANDE` et même `ID_ENTRE` `N…`), puis un `INSERT` s'il n'y avait rien : les tables n'ont pas besoin de contrainte d'unicité, et une ligne d'un autre groupe n'est jamais modifiée. Après un redémarrage, nos commandes laissées acceptées sans `H_DEP_R` passent `REFUSEE` (code 4), nos lignes existantes ne sont pas réécrites et la numérotation reprend après le plus grand `N…`. Base en panne ou tables absentes : le moteur continue et réessaie à chaque tick. Les valeurs non fixées par la spécification (libellés de `TYPE_CAMI`, `CAPA_CAMI` = PTAC, `TAUX_REMPLI` en %) sont dans `hypotheses.py` (question A1), confirmées avec le Contrôle le 08/12/2026.
 
 ## Tables `LOG_NORTH_*` (archivage)
 
@@ -302,6 +302,6 @@ Avec `--archiver` (mode direct seulement), le moteur tient à jour les trois tab
 
 ## Journal du moteur
 
-Une ligne par événement (`ACQUITTEMENT`, `REFUS` avec motif, `REAFFECTATION` (R-DEL-02), `DEPART`, `TRONCON`, `PARTIE` avec gamme, `EXPIRATION`), séparateur `;`. Les demandes hors périmètre NORTH ne sont pas journalisées. Ce journal reste la source de référence (les tables `LOG_NORTH_*` en sont le reflet en base). La table de traçabilité partagée, dont le schéma est fixé par le groupe Contrôle (question A1), n'est pas encore écrite.
+Une ligne par événement (`ACQUITTEMENT`, `REFUS` avec motif, `REAFFECTATION` (R-DEL-02, R-DEL-03), `DEPART`, `TRONCON`, `PARTIE` avec gamme, `EXPIRATION`), séparateur `;`. Les demandes hors périmètre NORTH ne sont pas journalisées. Ce journal reste la source de référence (les tables `LOG_NORTH_*` en sont le reflet en base). Les tables de traçabilité du Contrôle sont remplies à part par `tracabilite_controle.py` (voir plus haut).
 
 Unités : 1 minute réelle = 1 heure projet. Les dates sont en heure réelle, les durées en heures projet.
