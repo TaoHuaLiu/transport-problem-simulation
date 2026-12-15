@@ -40,6 +40,7 @@ def compatible(tournee: dict, demande: dict, etat: dict, ref: dict) -> bool:
     """Dit si une demande peut rejoindre une tournée ouverte (filtre rapide).
 
     Applique les règles R-FRA-01 (même nature, jamais frais et sec ensemble),
+    R-FRA-02 (pas de sec en frigo, via :func:`regles.verifier_frigo`),
     R-SPEC-01 (le camion de la tournée respecte la SPEC de la nouvelle
     demande, seulement si :data:`hypotheses.SPEC_BLOQUANTE`), R-SPEC-03 (jamais
     un camion plus lourd que le PTAC de la SPEC), R-CAP-01 (le plancher reste ≤ 1), R-OPT-03
@@ -210,7 +211,10 @@ def affecter(demande: dict, candidats: list, etat: dict, maintenant: datetime.da
 
 def reaffecter(demande: dict, etat: dict, ref: dict, maintenant: datetime.datetime, parametres: dict,
                journal: dict, depuis: dict, motif_retrait: str) -> str:
-    """Replace une demande acceptée retirée de sa tournée (R-DEL-02).
+    """Replace une demande acceptée retirée de sa tournée (R-DEL-02, R-DEL-03).
+
+    Applique les règles R-DEL-02 (plan de la tournée devenu impossible) et
+    R-DEL-03 (demande en retard dans sa tournée au moment du départ).
 
     La demande repasse par la recherche de plans de D-ACC (lignes 5 à 9),
     sans revenir dans la tournée qu'elle quitte. Si un plan existe, elle reste

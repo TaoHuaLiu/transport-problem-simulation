@@ -439,11 +439,14 @@ def synchroniser(archive: dict, etat: dict, ref: dict, couts: dict, maintenant: 
     """Écrit dans les tables ``LOG_NORTH_*`` ce qui a changé depuis la dernière fois.
 
     Se connecte si besoin ; à la première connexion, appelle :func:`reprendre`
-    et ajoute les commandes protégées à ``etat["deja_archivees"]``. Si la base
-    est injoignable, le moteur continue : la transaction est annulée, le cache
-    n'est pas modifié et tout est réécrit à la connexion suivante. Si une
-    ligne viole une contrainte, le lot est repris ligne à ligne
-    (:func:`ecrire_ligne_a_ligne`).
+    et ajoute les commandes protégées à ``etat["deja_archivees"]``. Applique
+    la règle R-ROB-02 : ne lève jamais d'erreur ; si la base est injoignable,
+    le moteur continue : la transaction est annulée, le cache n'est pas
+    modifié et tout est réécrit à la connexion suivante. Si une ligne viole
+    une contrainte, le lot est repris ligne à ligne
+    (:func:`ecrire_ligne_a_ligne`). Applique la règle R-ROB-06 : chaque échec
+    et chaque rétablissement est noté dans ``archive["sante"]``
+    (:func:`robustesse.noter_echec_bdd`, :func:`robustesse.noter_succes_bdd`).
 
     :param archive: Archive ouverte par :func:`ouvrir`.
     :param etat: État du moteur.

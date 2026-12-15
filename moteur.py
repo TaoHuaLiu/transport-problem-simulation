@@ -179,7 +179,8 @@ def decider_demande(id_demande: str, champs: dict, h_reception: datetime.datetim
     exception, la demande est refusée avec le motif ``REF-DONNEES`` (ou
     ignorée si elle n'est pas dans le périmètre NORTH) et l'erreur est
     signalée ; les demandes suivantes sont traitées normalement. Une demande
-    déjà acceptée avant l'erreur reste acceptée.
+    déjà acceptée avant l'erreur reste acceptée et le message signalé dit
+    l'état réellement gardé (R-ROB-08).
 
     :param id_demande: Identifiant de la demande.
     :param champs: Champs envoyés par l'ERP.
@@ -245,7 +246,8 @@ def decider_tournee(tournee: dict, etat: dict, ref: dict, maintenant: datetime.d
     Si D-DEPART répond « refuser » (ligne 3), les demandes à bord sont
     refusées avec le motif ``REF-RENTABILITE`` (R-RENT-01). Applique la règle
     R-ROB-01 : une exception est signalée et la tournée reste ouverte ; elle
-    est réexaminée au tick suivant.
+    est réexaminée au tick suivant. Le message signalé dit l'état réellement
+    gardé (R-ROB-08).
 
     :param tournee: Tournée ouverte.
     :param etat: État du moteur, modifié sur place.
@@ -518,6 +520,11 @@ def verifier_conditions_audit(fiches: str, couts: dict) -> None:
 
 def preparer(arguments: argparse.Namespace, debut: datetime.datetime) -> tuple:
     """Charge le référentiel, la flotte et les paramètres de politique.
+
+    Applique les règles R-ROB-05 (en mode audit : base, fiches de la VM et
+    Annexe 2 obligatoires, sans copie de secours) et R-PRIX-01 (prix des
+    carburants lus dans le fichier écrit par :mod:`carburants`, sinon valeurs
+    par défaut).
 
     :param arguments: Options de la ligne de commande.
     :param debut: Heure réelle (ou simulée) de démarrage.
