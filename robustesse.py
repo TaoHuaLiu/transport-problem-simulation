@@ -53,6 +53,9 @@ def signaler(messages: dict, cle: str, maintenant: datetime.datetime, texte: str
              module: str = "robustesse") -> bool:
     """Journalise une erreur, au plus une fois par :data:`DELAI_MESSAGES` pour une même clé.
 
+    Applique les règles R-ROB-01 (une erreur est signalée et comptée, le
+    moteur continue) et R-ROB-06 (aucune erreur silencieuse).
+
     Les erreurs sont comptées même quand elles ne sont pas affichées :
     ``messages["nb"]`` donne le total, repris dans le résumé à l'arrêt ; le
     nombre de messages masqués d'une clé est ajouté au message suivant de

@@ -233,8 +233,8 @@ def ecrire_demandes(chemin_csv: str, lignes: list[dict]) -> None:
 def traiter_datagramme(data: bytes, adresse: tuple, maintenant: datetime.datetime, contexte: dict) -> int:
     """Archive, décode et structure un datagramme de l'ERP.
 
-    Applique la règle R-COL-01 : le message brut est écrit (:func:`ecrire_brut`)
-    avant d'être décodé ; une demande déjà enregistrée le même jour réel n'est
+    Applique les règles R-COL-01 et R-ROB-04 : le message brut est écrit
+    (:func:`ecrire_brut`) avant d'être décodé et avant toute lecture du CSV du jour ; une demande déjà enregistrée le même jour réel n'est
     pas réécrite. Change de fichiers quand le jour réel change.
 
     :param data: Contenu du datagramme.

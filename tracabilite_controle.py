@@ -123,7 +123,7 @@ MOTIF_ID_ENTRE = hypotheses.MOTIF_ID_ENTRE
 def code_justif(demande: dict):
     """Code ``JUSTIF_REFUS`` d'une demande refusée ou expirée (table D-JUSTIF).
 
-    Applique la table D-JUSTIF (``processus.md`` §2.7) :
+    Applique la règle R-CTL-01 et la table D-JUSTIF (``processus.md`` §2.7) :
 
     1. REF-DONNEES → 7 DONNEES ;
     2. REF-SPEC → 2 SPECIFICITES ;
@@ -492,7 +492,9 @@ def synchroniser(lien: dict, etat: dict, ref: dict, couts: dict, maintenant: dat
     première connexion, appelle :func:`reprendre` et ajoute nos commandes déjà
     présentes à ``etat["deja_archivees"]``. Ne lève jamais d'erreur : base
     injoignable ou table absente, la connexion est fermée, le cache n'est pas
-    modifié et tout est réessayé au tick suivant.
+    modifié et tout est réessayé au tick suivant. Applique la règle R-ROB-06 :
+    chaque échec et chaque rétablissement est noté dans ``lien["sante"]``
+    (:func:`robustesse.noter_echec_bdd`, :func:`robustesse.noter_succes_bdd`).
 
     :param lien: Lien ouvert par :func:`ouvrir`.
     :param etat: État du moteur.

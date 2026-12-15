@@ -514,7 +514,10 @@ def faire_partir(tournee: dict, etat: dict, ref: dict, maintenant: datetime.date
     passent « parties » (événements ``DEPART``, ``TRONCON``, ``PARTIE``).
     Le camion est ensuite libre à la fin de la tournée, à son dernier lieu
     (hypothèse C10) ; ses livraisons de cabotage ouvrent un délai de carence
-    (R-CAB-01, :func:`regles.noter_cabotage`).
+    (R-CAB-01, :func:`regles.noter_cabotage`). Applique la règle R-ROB-08 :
+    tout l'état (tournée, camion, demandes) est mis à jour avant d'écrire les
+    événements, pour qu'un événement non écrit ne laisse pas une tournée partie
+    avec des demandes encore acceptées.
 
     :param tournee: Tournée à faire partir.
     :param etat: État du moteur.
